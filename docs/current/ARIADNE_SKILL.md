@@ -1,11 +1,11 @@
 # Ariadne Skill：安装与使用
 
-当前产品分为网页版（自己的 API、浏览器资料库）和 Skill（本机 Codex、本地文件库）。两者共用业务页面，不自动同步资料，也不进行网页配对。
+Ariadne 通过 Codex Skill 发行。Skill 使用本机 Codex，并将资料保存到本机工作区。
 
 ## 首次安装
 
-1. 当前新版为[2026-10-14 完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)。[官网安装窗口](https://ariadne.kai-nex.com/#skill)已同步此版；也可从该 Release 下载完整 ZIP 与校验文件，让 Codex 核验并更新。
-2. 将指令粘贴到 Codex 对话中并发送，等待包校验、安装和依赖检查完成。已有同名 Skill 先备份，资料目录不删除。
+1. 从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)取得 `Ariadne-Skill.zip` 和同名的 `.sha256` 文件。
+2. 在 Codex 中要求安装完整 ZIP，并核对发布的 SHA-256。升级时备份已有 Skill，保留资料目录与工作区绑定。
 3. 安装完成后，在 Codex 中发送 `$ariadne 打开 Ariadne`。独立窗口直接进入工作空间，不需要模型选择首页。
 4. 在窗口添加个人资料或职位材料，再围绕材料提问；发送需确认，结果由用户审阅保存。关闭最后窗口或 ⌘Q 停止本次服务，已保存资料保留。
 
@@ -93,13 +93,13 @@
 
 默认：在 Codex 调用 `$ariadne` → 打开独立 Mac 窗口中的运行选择页面 → 选择 Codex/API/Local → 进入完整工作空间。本地同源无需配对，不使用 Codex 内置浏览器。关闭最后窗口或 ⌘Q 停止本次窗口及其服务，资料保留；最小化不退出。
 
-可选：要求「连接公开网页版」时才启动 8765 配对通道，输入一次性码并同意连接；适合继续使用公开网站中的浏览器资料。
+公开网页配对已停用；本机工作区通过 Codex Skill 打开。
 
 Skill 有网页界面，不是仅输出分析文字。网页仍负责来源归档、Working/Proposal、人工确认和保存版本。Skill 启动的本地服务负责将本次确认的请求交给用户自己的 Codex；不把当前 Agent 的历史、工具或文件系统控制权开放给网页。无需安装旧 Ariadne.app，窗口管理服务生命周期；模型推理仍由 OpenAI 提供，使用该用户账号额度。
 
 ## 安装与调用
 
-打开官网 [安装 Skill](https://ariadne.kai-nex.com/install.html)，点击「复制安装指令」并发送给 Codex。Agent 获取完整包、核对 SHA-256、保留原版本备份并安装；网页本身不会写入本机。安装好后输入 `$ariadne 打开 Ariadne`，关闭最后窗口即退出。旧 `/download.html` 跳转到安装页，网页不再展示手动下载 App 的入口。复制受限时展开指令供手动复制；安装包缺失或 metadata 无效时按钮不可用。
+从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)下载 ZIP 和校验文件，让 Codex 核验、备份旧 Skill 后安装。安装好后输入 `$ariadne 打开 Ariadne`。
 
 发布构建产生 `Ariadne-Skill.zip` 和 SHA-256 文件。解压得到完整 `ariadne/`，内有 `SKILL.md`、`agents/openai.yaml`、启动脚本、含完整页面的 `runtime/`、逐文件 hash 和许可证。将整个文件夹交给 Codex，请它安装为 Ariadne Skill；已有同名技能时保留原件并先核对，不覆盖未知安装。不要只复制 `SKILL.md` 或脚本。
 
@@ -109,14 +109,13 @@ Codex 本机用户技能通常位于 `~/.codex/skills/ariadne`；支持 `.agents
 
 ```sh
 python3 skills/ariadne/scripts/ariadne.py window
-# 可选：只检查环境，或连接公开网页版
+# 可选：检查本机运行环境
 python3 skills/ariadne/scripts/ariadne.py doctor
-python3 skills/ariadne/scripts/ariadne.py connect
 ```
 
 默认本地页面固定为 `http://127.0.0.1:8766/`，与旧 8000/原 App/公网数据隔离，独立 WebKit 窗口打开该页面。窗口使用独立 profile，不自动迁移原浏览器的工作区身份或 API 连接。macOS 的资料写入 `~/Library/Application Support/Ariadne Skill`，其他 POSIX 写入 `~/.local/share/ariadne-skill`；升级代码不会覆盖资料。缺少 Codex/PDF 依赖时仍允许打开 Local，但不启用 Codex。`--port` 与 `--data-dir` 只用于明确指定的环境与隔离验收，不自动换端口。
 
-可选公开网页配对默认只允许 `https://ariadne.kai-nex.com`。开发验证可传 `--origin http://127.0.0.1:端口`。Agent 根据脚本返回的 `url` 打开网页，不在 URL 中携带配对码。配对码五分钟有效、只能使用一次；连接授权最长八小时，沿用精确 Origin/Host、token、路由白名单和既有撤销行为。
+开发者可使用本机地址测试历史连接器。公开网站配对已经停用。
 
 ## 环境与数据
 

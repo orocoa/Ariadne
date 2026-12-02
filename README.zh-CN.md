@@ -1,39 +1,17 @@
-# Ariadne · 衡 — AI 求职工作空间
+# Ariadne · 衡 — Codex Skill
 
-> **看懂自己的经历，理解想去的岗位。**
->
-> Ariadne · 衡是由 [orocoa](https://github.com/orocoa) 维护的开源 AI 求职工作空间，用于整理简历与项目材料、理解职位描述，并基于原始材料开展分析与讨论。项目保留来源与历史版本；AI 提出的修改须经用户审阅并明确保存。
+Ariadne 帮你整理简历和项目材料、理解目标岗位，并对照原件审阅 AI 建议。由你决定保存哪些修改。
 
-[打开网页版](https://ariadne.kai-nex.com/) · [安装 Skill（官网）](https://ariadne.kai-nex.com/#skill) · [Skill 安装说明](docs/current/ARIADNE_SKILL.md)
+[安装 Ariadne Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity) · [安装说明](docs/current/ARIADNE_SKILL.md) · [English README](README.md)
 
-[English README](README.md) · [Releases](https://github.com/orocoa/Ariadne/releases) · [更新记录](CHANGELOG.md) · [当前架构图](docs/architecture/archify/2026-09-29-optimized/ariadne-zh.html)
+请在 Codex 中要求安装上方 Release 的完整 ZIP，核对发布的 SHA-256。升级时保留已有工作区，再发送 `$ariadne 打开 Ariadne`。
 
-[![Ariadne · 衡 — Web + macOS App](public/social/ariadne-preview.png)](https://ariadne.kai-nex.com/)
-
-## 能做什么（一眼看懂）
-
-- 把**简历 / 项目材料**和**职位描述**分开放，再对照原文讨论匹配与缺口。
-- **保留原件与版本**；模型建议须你审阅并**明确保存**后才写入确认资料。
-- 可用**公开网页**（API Key）或本机 **Codex Skill**（Mac）——产品思路一致，资料不自动同步。
-
-## 开始使用
-
-[打开网页版](https://ariadne.kai-nex.com/) · [安装 Ariadne Skill](https://ariadne.kai-nex.com/#skill)
-
-### 网页 + Ariadne Skill（默认方向）
-
-Mac 默认由 Skill 打开独立窗口，关闭最后窗口即停止服务，保留资料；不使用 Codex 内置浏览器。首次需要 macOS 14+ 与 Apple Command Line Tools，窗口程序在本机按芯片编译。
-
-在官网打开「通过本地 Agent 使用」，直接点击「复制安装指令」并粘贴给 Codex，等待安装与依赖检查完成；再发送 `$ariadne 打开 Ariadne`，直接进入工作空间。Skill 使用本机 Codex，网页版使用 API；两端不配对，资料不自动同步。资料来源和人工保存边界保持。
-
-[安装与构建说明](docs/current/ARIADNE_SKILL.md) · [Skill 源码](skills/ariadne/SKILL.md)。完整 ZIP 可独立构建并从 GitHub Releases 分发；官网安装窗口已指向 10 月 14 日完整 Release；两端资料仍各自保存。需要 Python 3.9+、兼容 Codex CLI 和 Poppler；不会因安装 Skill 自动支持任意 Agent 或所有操作系统。
-
-旧 Mac App 的历史构建和资料说明保留在[本地分发记录](docs/current/LOCAL_DISTRIBUTION.md)，当前本地入口统一为 Skill。
+Skill 使用本机 Codex，在 Mac 上打开自己的工作区窗口。关闭最后一个窗口后，本地服务停止。公开网页版和独立 Mac 安装包已下线。
 
 ## 第一次怎么用
 
-1. **选择入口。** 网页版使用自己的 API Key，也可选「暂不连接 AI」先保存原件；使用本机 Codex 则先安装 Skill，调用后直接进入独立工作空间。
-2. **加入个人资料。** 打开「个人资料」，导入简历、作品集或项目文件。需要 AI 理解时，确认页面说明的材料传输；网页使用已验证的 API 模型，Skill 使用本机 Codex。
+1. **打开 Skill。** 完成安装后在 Codex 中调用 Ariadne，进入本机工作区。
+2. **加入个人资料。** 打开「个人资料」，导入简历、作品集或项目文件。需要 AI 理解时，确认页面说明的材料传输；Ariadne 使用本机 Codex。
 3. **核对理解结果。** 对照原件检查待审阅内容，纠正或拒绝没有依据的陈述；明确点击保存后，才成为确认资料。
 4. **加入目标岗位。** 打开「职位描述」，导入想了解的岗位要求，单独检查它的理解结果，不把岗位要求写成自己的经历。
 5. **围绕岗位讨论。** 在该职位详情里问：“哪些要求已有我的资料支持？哪里需要补充证据或讲得更清楚？”核对回答，再决定下一步；普通讨论不会自动改写确认资料。
@@ -48,7 +26,7 @@ Mac 默认由 Skill 打开独立窗口，关闭最后窗口即停止服务，保
 
 核心问题：怎样帮助求职者理解经历与岗位的关系，同时分清原文事实、模型建议和个人决定？我的主要设计取舍是个人资料与岗位分域、模型修改先形成待审阅提案、用户明确保存后才更新确认版本。
 
-**已经交付：** 网页和 macOS 预览版、保留原件的工作流、模型接入，以及可追溯的失败与迭代记录。**下一步验证：** 独立目标用户是否比原有工作方式更准确、更省力地完成职业证据判断。内部测试和公开发布不等于用户采用或求职效果。
+**已经交付：** Codex Skill、保留原件的工作流、模型接入，以及可追溯的失败与迭代记录。**下一步验证：** 独立目标用户是否比原有工作方式更准确、更省力地完成职业证据判断。内部测试和公开发布不等于用户采用或求职效果。
 
 [阅读产品案例与个人贡献](docs/product/PRODUCT_CASE_STUDY.md) · [查看真实用户验证方案](docs/product/USER_VALIDATION_PLAN.md)
 
@@ -92,7 +70,7 @@ Ariadne 帮你结合自己的经历，理解一个真正关心的岗位。你可
 - **本机启动不再依赖反向 DNS。** 固定回环服务直接绑定本机地址，保留退出、端口冲突和资料保留检查。
 - **每次进入对话先确认。** 六个对话入口统一显示本次范围和模型；切换模型或强度后重新确认。
 
-10 月 3 日[完整 Skill ZIP](https://github.com/orocoa/Ariadne/releases/tag/skill-20261003-card-return)绑定源码 `0994b11`，保留为历史版本；当前 Skill 请使用上方 10 月 14 日 Release。[网页](https://ariadne.kai-nex.com/)与安装入口均已同步 10 月 14 日版本。ZIP 包含启动器、页面、运行代码、契约和文件哈希清单；仓库中的 `skills/ariadne` 子目录本身不是完整安装包。当前升级请退出 Ariadne，让 Codex 从上方 10 月 14 日 GitHub Release 安装完整 ZIP、核对公布的 SHA-256、备份旧 Skill，并保留既有资料目录与工作区绑定。网页和 Skill 的用户资料不自动同步。
+10 月 3 日[完整 Skill ZIP](https://github.com/orocoa/Ariadne/releases/tag/skill-20261003-card-return)绑定源码 `0994b11`，保留为历史版本；当前 Skill 请使用上方 10 月 14 日 Release。ZIP 包含启动器、页面、运行代码、契约和文件哈希清单；仓库中的 `skills/ariadne` 子目录本身不是完整安装包。当前升级请退出 Ariadne，让 Codex 从上方 10 月 14 日 GitHub Release 安装完整 ZIP、核对公布的 SHA-256、备份旧 Skill，并保留既有资料目录与工作区绑定。网页和 Skill 的用户资料不自动同步。
 
 [整组变更架构与验收范围](docs/current/JOB_WORKSPACE_CHANGE_SETS.md) · [模型选择契约](docs/current/MODEL_SELECTION_AND_TUNING_ARCHITECTURE.md)
 
@@ -100,7 +78,7 @@ Ariadne 帮你结合自己的经历，理解一个真正关心的岗位。你可
 
 ## 当前架构
 
-网页版与 Skill 共用 Candidate/Job 页面、来源、版本和人工保存契约，分别管理启动、模型执行与存储。网页版使用自己的 API Key，资料保存在浏览器；Skill 在独立窗口中使用本机 Codex，资料保存在固定工作区文件库。网页本地 Agent 入口只负责安装引导，不再连接本机端口。
+Skill 使用本机 Codex 和本地文件工作区。个人资料与职位界面继续保留原件追踪、待审阅提案、版本历史与明确保存。
 
 9 月 29 日源码架构继续围绕单一内容权威组织原件与 Markdown 记录、范围化上下文、模型执行、待审阅提案和明确保存。优化去掉重复传输与读取，保留来源身份、完整材料、领域隔离和人工保存权限；没有新增跨端同步，也没有整体更换应用框架。
 
@@ -276,7 +254,7 @@ python3 scripts/check_vi.py
 python3 scripts/check_public_release.py
 ```
 
-这是早期的开源预览版，现已提供[公开网页版](https://ariadne.kai-nex.com/)和 macOS App 安装包。模型输出需要审阅；测试通过不保证所有真实资料都能被正确理解。
+Ariadne 以开源 Codex Skill 发行。模型输出需要审阅；测试通过不保证所有真实资料都能被正确理解。
 
 [贡献指南](CONTRIBUTING.md) · [安全边界](SECURITY.md) · [发布记录](CHANGELOG.md) · [MIT License](LICENSE) · [当前状态](PROJECT_STATUS.md) · [项目约束](PROJECT_CONTEXT.md)
 

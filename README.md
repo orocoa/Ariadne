@@ -1,39 +1,17 @@
-# Ariadne · 衡 — AI Career Workspace
+# Ariadne · 衡 — Codex Skill
 
-> **Understand your experience. Make sense of your next role.**
->
-> Ariadne is an open-source AI career workspace by [orocoa](https://github.com/orocoa) for organizing résumés and project materials, understanding job descriptions, and discussing both with reference to original sources. It preserves sources and version history; AI-proposed changes require your review and explicit save.
+Ariadne helps you organize résumés and project materials, understand a target role, and review AI suggestions alongside the original sources. You choose which changes to save.
 
-[Try the web app](https://ariadne.kai-nex.com/) · [Install Skill (site)](https://ariadne.kai-nex.com/#skill) · [Skill setup docs](docs/current/ARIADNE_SKILL.md)
+[Install Ariadne Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity) · [Setup guide](docs/current/ARIADNE_SKILL.md) · [中文说明](README.zh-CN.md)
 
-[中文说明](README.zh-CN.md) · [Releases](https://github.com/orocoa/Ariadne/releases) · [Changelog](CHANGELOG.md) · [Architecture map (zh)](docs/architecture/archify/2026-09-29-optimized/ariadne-zh.html)
+Ask Codex to install the complete ZIP from the release above, verify the published SHA-256, and preserve your existing workspace when upgrading. Then send `$ariadne 打开 Ariadne`.
 
-[![Ariadne · 衡 — Web + macOS App](public/social/ariadne-preview.png)](https://ariadne.kai-nex.com/)
-
-## What you can do (at a glance)
-
-- Put **résumés / project notes** and **job descriptions** in separate domains, then discuss them with source references.
-- Keep **original files and version history**; model suggestions stay reviewable until you **explicitly save**.
-- Use the **public web app** (API key) or a **local Codex Skill** (Mac) — same product idea, separate data stores.
-
-## Try Ariadne
-
-[Open the web app](https://ariadne.kai-nex.com/) · [Install Ariadne Skill](https://ariadne.kai-nex.com/#skill)
-
-### Web + Ariadne Skill (preferred direction)
-
-On Mac, the Skill opens a standalone window. Closing its last window stops its service and keeps saved data. First use requires macOS 14+ and Apple Command Line Tools to compile the small window host for this Mac; it does not use Codex’s in-app browser.
-
-Open “Use through a local Agent” on the website, click “Copy installation instructions,” paste them into Codex, and wait for installation and dependency checks. Then send `$ariadne 打开 Ariadne` to open the workspace directly. The Skill uses local Codex; the website uses API keys. They do not pair with each other or automatically synchronize data. Source tracking and explicit human save remain in place.
-
-[Setup and build guide](docs/current/ARIADNE_SKILL.md) · [Skill source](skills/ariadne/SKILL.md). Pages builds include the complete Skill ZIP. Local acceptance is complete; the [installation dialog](https://ariadne.kai-nex.com/#skill) provides a prompt to install the complete package from GitHub Releases. Python 3.9+, a compatible Codex CLI and Poppler are required. Other Agents and OS environments require their own verification.
-
-Historical Mac App builds and data notes remain in the [local distribution record](docs/current/LOCAL_DISTRIBUTION.md). The current local entry point is the Skill.
+The Skill uses your local Codex. On macOS it opens its own workspace window and stops its local service when the final window closes. The hosted workspace and standalone Mac app have been retired.
 
 ## Your first session
 
-1. **Choose an entry.** Use your API key on the website, or select **暂不连接 AI** to archive originals first. For local Codex, install the Skill and invoke it to open the workspace directly.
-2. **Add your materials.** Open **个人资料** (Personal materials), import a résumé, portfolio, or project document, and retain the source. For AI analysis, confirm the transmission shown by the app; Web uses a verified API model and Skill uses local Codex.
+1. **Open the Skill.** Install the release and invoke it from Codex to open your local workspace.
+2. **Add your materials.** Open **个人资料** (Personal materials), import a résumé, portfolio, or project document, and retain the source. For AI analysis, confirm the transmission shown by the app; Ariadne uses your local Codex.
 3. **Review the understanding.** Check the proposed content against your original material. Correct or reject unsupported statements, then explicitly save what you accept.
 4. **Add a target role.** Open **职位描述** (Job descriptions), import the role’s requirements, and review them separately from your personal material.
 5. **Discuss that role.** Open its details and ask: “Which requirements are supported by my materials? Where do I need more evidence or a clearer explanation?” Review the answer and decide what to do next. Discussion alone does not update confirmed data.
@@ -48,7 +26,7 @@ No model connection yet? You can still archive original materials in Local mode 
 
 The product question is whether people can understand the relationship between their experience and a target role without losing the distinction between source facts, model suggestions, and their own decisions. My main design choices are separate Candidate/Job contexts, reviewable proposals, and explicit human save.
 
-**Delivered:** a web app and macOS preview, source-preserving workflows, model integration, and documented failure/iteration cases. **Next to validate:** whether independent target users complete career-evidence tasks more accurately or with less effort than their existing workflow. Internal tests and a public release are not evidence of adoption or hiring outcomes.
+**Delivered:** a Codex Skill, source-preserving workflows, model integration, and documented failure/iteration cases. **Next to validate:** whether independent target users complete career-evidence tasks more accurately or with less effort than their existing workflow. Internal tests and a public release are not evidence of adoption or hiring outcomes.
 
 [Read the product case / 产品案例与个人贡献](docs/product/PRODUCT_CASE_STUDY.md) · [User-validation protocol / 用户验证方案](docs/product/USER_VALIDATION_PLAN.md)
 
@@ -92,7 +70,7 @@ Offline regressions, desktop/mobile Chrome flows, real local Workerd/Pyodide sta
 - **Local startup works without reverse DNS.** The fixed loopback server binds directly; lifecycle and data-retention checks remain in place.
 - **Confirm each conversation entry.** All six conversation entry points show the current scope/model before entry. Changing the model or reasoning requires a fresh confirmation.
 
-The October 3 [full Skill ZIP](https://github.com/orocoa/Ariadne/releases/tag/skill-20261003-card-return) was built from source `0994b11` and remains available as a historical release. Use the October 14 release linked above for the current Skill. The [website](https://ariadne.kai-nex.com/) and its installation entry now use the October 14 release. The ZIP includes the launcher, pages, runtime, contracts, and file hash manifest; the repository's `skills/ariadne` folder alone is not an installable full package. For the current upgrade, quit Ariadne and ask Codex to install the complete ZIP from the October 14 GitHub Release linked above, verify its published SHA-256, back up the existing Skill, and retain the data directory and workspace binding. Web/Skill data do not automatically synchronize.
+The October 3 [full Skill ZIP](https://github.com/orocoa/Ariadne/releases/tag/skill-20261003-card-return) was built from source `0994b11` and remains available as a historical release. Use the October 14 release linked above for the current Skill. The ZIP includes the launcher, pages, runtime, contracts, and file hash manifest; the repository's `skills/ariadne` folder alone is not an installable full package. For the current upgrade, quit Ariadne and ask Codex to install the complete ZIP from the October 14 GitHub Release linked above, verify its published SHA-256, back up the existing Skill, and retain the data directory and workspace binding. Web/Skill data do not automatically synchronize.
 
 [Change-set architecture and verification](docs/current/JOB_WORKSPACE_CHANGE_SETS.md) · [Model selection contract](docs/current/MODEL_SELECTION_AND_TUNING_ARCHITECTURE.md)
 
@@ -100,7 +78,7 @@ The October 3 [full Skill ZIP](https://github.com/orocoa/Ariadne/releases/tag/sk
 
 ## Current architecture
 
-Web and Skill share Candidate/Job pages, source tracking, versions and explicit human save, while keeping startup, model execution and storage separate. Web uses your API key and browser storage. Skill uses local Codex and a stable file workspace in its own window. The website’s local Agent entry only explains installation; it does not connect to local ports.
+Skill uses your local Codex and a local file workspace. The Candidate and Job interfaces retain source tracking, reviewable proposals, version history, and explicit save.
 
 The September 29 source architecture keeps one content authority with controlled views: original files and Markdown records, scoped context preparation, model execution, reviewable proposals, and explicit persistence. The optimization removes redundant transfers and reads while preserving source identity, complete inputs, domain separation, and save authority. It does not introduce cross-product synchronization or replace the application with a new framework.
 
@@ -291,7 +269,7 @@ python3 scripts/check_public_release.py
 
 ## Project status and contribution
 
-Ariadne is an early open-source preview with a [hosted web app](https://ariadne.kai-nex.com/) and a Codex Skill that opens a standalone Mac window. Model output must be reviewed; passing tests does not guarantee correct interpretation of every real document. Full document-path verification currently focuses on macOS.
+Ariadne is an open-source Codex Skill that opens its own workspace window on macOS. Model output must be reviewed; passing tests does not guarantee correct interpretation of every real document. Full document-path verification currently focuses on macOS.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md), and the [MIT License](LICENSE). For current implementation status, read [PROJECT_STATUS.md](PROJECT_STATUS.md); for stable product constraints, read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
 
