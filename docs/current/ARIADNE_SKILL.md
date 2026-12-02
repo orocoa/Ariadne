@@ -129,12 +129,11 @@ python3 skills/ariadne/scripts/ariadne.py doctor
 
 ```sh
 python3 scripts/build_skill_bundle.py
-python3 scripts/build_cloudflare_release.py --pdfjs /path/to/pdfjs-dist-5.4.624 --output /new/output/path
 ```
 
-独立构建在 `.cache/skill-distribution/<时间>/` 保留源码包和 ZIP。Cloudflare 构建从当前公开源码白名单生成同款包，并将 ZIP、SHA-256 和 `downloads/skill.json` 放入 Pages，供 Agent 获取；不复制本机已安装技能。安装页只在 metadata 和实际文件大小有效时启用复制按钮；静态托管 HEAD 不含大小时获取完整包核对大小及 SHA-256。安装 Agent 仍须核对完整包的 SHA-256。原 Mac App 的历史 metadata 与 Release 保留，但页面不再展示下载引导。
+构建在 `.cache/skill-distribution/<时间>/` 保留源码包和 ZIP。发布时在 GitHub Release 附上生成的完整 ZIP 与 SHA-256 文件。本机窗口使用随 Skill 打包的界面和运行代码。
 
-Skill 包只含 Git 跟踪的运行源码、公开契约和完整公开网页资源，附启动脚本；不含 Python/Codex/Poppler 二进制、运行库、私有数据或登录文件。`runtime-files.json` 验证附带运行代码，外部 ZIP 完整性以独立 SHA-256 为准。不是代码签名或发行商身份认证。
+安装前核对 ZIP 的 SHA-256。包内的 `runtime-files.json` 记录运行文件校验值。运行依赖、登录状态和个人资料由本机管理。
 
 ## 本阶段验收
 
