@@ -39,6 +39,9 @@ try {
     db.close(); return { record, rolledBack, absent };
   });
   assert.deepEqual(reloaded.record, first.changed); assert(reloaded.rolledBack && reloaded.absent);
+  // Keep the first scenario on the native loader. Upgrading an existing
+  // Markdown library also needs the production index projection functions.
+  await page.addScriptTag({ url: base + "/content-database.js" });
   console.log(await page.evaluate(checkBrowserStorageUpgrade));
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks: ["native IndexedDB Markdown migration", "one body", "untouched original backup", "unknown prose", "write and reload", "native transaction rollback"], errors }));
