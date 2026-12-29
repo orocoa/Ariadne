@@ -23,7 +23,7 @@ Ariadne 通过 Codex Skill 发行。Skill 使用本机 Codex，并将资料保�
 
 本机 Skill 已完整备份更新并通过逐文件校验和 doctor。先退出再重新打开 Ariadne 以加载完整新版；职业资料目录、工作区绑定、独立登录和模型选择保留。本人完成 Cloudflare 授权后，官网/API 已发布同一源码：Pages `38f2288b`，API `d7690df9-e5ba-442e-87fd-a67ded9ced18`；官网清单中的固定 Release URL、SHA-256 与同源包均已同步，正式下载与 GitHub/本机构建字节一致。仅推送 GitHub main 不会自动更新旧指令；已复制的旧安装文字需从官网重新复制。详见[发布回执](RELEASE_20261014_CONTINUITY.md)。
 
-以下版本段落保留当时发布状态，当前 Skill 下载以上方 10 月 14 日版本为准。
+以下段落保留各版本发布时的记录。当前下载以[最新正式版](https://github.com/orocoa/Ariadne/releases/latest)为准。
 
 ## 2026-10-13 完整 Skill 更新与升级
 
@@ -36,7 +36,7 @@ Ariadne 通过 Codex Skill 发行。Skill 使用本机 Codex，并将资料保�
 
 先退出 Ariadne，再从官网复制安装指令，或下载该 Release 的完整 ZIP 与 `.sha256`。让 Codex 核对哈希和大小、备份旧 Skill 后更新完整运行代码；保留资料目录、工作区绑定和独立 Ariadne Codex 登录。重新打开并执行 `python3 scripts/ariadne.py doctor`；依赖检查不替代模型质量验收。网页与 Skill 的资料不自动同步。
 
-以下 10 月 3 日和 9 月 28 日记录保留当时的发布与升级信息；当前下载以上方 10 月 13 日版本为准。
+以下 10 月 3 日和 9 月 28 日记录保留当时的发布与升级信息。
 
 ## 2026-10-03 完整 Skill 更新与升级
 
