@@ -30,9 +30,12 @@ class LauncherTests(unittest.TestCase):
     def fixture(self):
         # Keep process cwd at the project root, like production.
         (self.project / "app.py").write_text(
-            "from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler\n"
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from http.server import SimpleHTTPRequestHandler\n"
+            "from src.loopback_server import LoopbackHTTPServer\n"
             "from functools import partial\n"
-            f"ThreadingHTTPServer(('127.0.0.1', {self.port}), partial(SimpleHTTPRequestHandler, directory='public')).serve_forever()\n"
+            f"LoopbackHTTPServer(('127.0.0.1', {self.port}), partial(SimpleHTTPRequestHandler, directory='public')).serve_forever()\n"
         )
 
     def test_cold_start_reuse_and_identity(self):

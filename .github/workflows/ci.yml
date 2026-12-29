@@ -20,6 +20,16 @@ jobs:
           node-version: '22'
       - name: Check public files
         run: python3 scripts/check_public_release.py
+      - name: Prepare full-page PDF rendering
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          if ! command -v pdfinfo >/dev/null || ! command -v pdftoppm >/dev/null; then
+            brew install poppler
+          fi
+          pdfinfo -v
+          pdftoppm -v
       - name: Offline regressions
         run: python3 scripts/run_regressions.py
       - name: Visual system integrity

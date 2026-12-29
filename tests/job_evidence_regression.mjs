@@ -7,11 +7,19 @@ const Evidence = require("../public/job-evidence-domain.js");
 const Job = require("../public/job-context-domain.js");
 const Cards = require("../public/candidate-card-repository.js");
 const Database = require("../public/content-document.js");
+const { serialize } = require("../public/content-database.js");
 const read = ({ db, job }) => Evidence.read(db, job.context_id);
 const choice = (state, id) => state.candidates.choices.find(c => c.card.item === id);
 const action = { type: "action", text: "找到用户访谈结论", gap_type: "EVIDENCE_GAP", requirement_id: "req-0" };
 const link = (state, id = "b") => ({ type: "link", requirement_id: "req-0", identity: choice(state, id).identity });
 const store = "job_plan_revisions";
+
+// Node 22 structuredClone(File) produces a Blob without the filename or
+// lastModified. Snapshot every map entry and the complete file payload instead.
+function otherDomains(db) {
+  return serialize([...db.records].filter(([name]) => name !== store)
+    .map(([name, records]) => [name, [...records]]));
+}
 
 {
   const f = await evidenceFixture();
@@ -55,7 +63,7 @@ const store = "job_plan_revisions";
 
 {
   const f = await evidenceFixture({ analysis: false }), state = await read(f);
-  const before = structuredClone([...f.db.records].filter(([name]) => name !== store));
+  const before = await otherDomains(f.db);
   await assert.rejects(Evidence.save(f.db, state, { ...link(state), identity: "unrelated" }), /CONFLICT/);
   await assert.rejects(Evidence.save(f.db, state, { ...link(state), requirement_id: "unknown" }), /CONFLICT/);
   const saved = await Evidence.save(f.db, state, link(state));
@@ -86,7 +94,7 @@ const store = "job_plan_revisions";
   assert.equal((await Evidence.save(f.db, await read(f), { type: "unlink", id: saved.links[0].link_id })).links.length, 0);
   assert.equal(f.db.records.get(store).size, 8);
   assert.deepEqual(f.db.records.get(store).get(saved.plan_id), saved, "old versions remain intact");
-  assert.deepEqual([...f.db.records].filter(([name]) => name !== store), before, "no plan operation mutates other domains");
+  assert.deepEqual(await otherDomains(f.db), before, "no plan operation mutates other domains");
 }
 
 {
