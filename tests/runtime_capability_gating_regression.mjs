@@ -1,6 +1,7 @@
 import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { runInNewContext } from "node:vm";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -135,6 +136,25 @@ assert.match(pages, /fetch\("\/api\/candidate-model-structure"/);
 assert.doesNotMatch(pages, /fetch\("\/api\/local-ocr"/);
 
 // Archiving is independent of model eligibility and cannot produce semantic records.
+// A source-only save never implies that a connected model needs reconnecting.
+const archiveReceipt = runInNewContext(`(${extractPageFunction("archiveResultMessage")})`, {
+  currentAriadneMode: () => "model",
+});
+const archived = archiveReceipt(1, true);
+assert.equal(archived, "已保存 1 份原件，未识别或分析。");
+assert.match(archiveReceipt(2, false), /当前选择已变化/);
+const localReceipt = runInNewContext(`(${extractPageFunction("archiveResultMessage")})`, {
+  currentAriadneMode: () => "local",
+})(2, true);
+assert.match(localReceipt, /接入 AI 后/);
+const translationContext = { document: { readyState: "loading", addEventListener() {} } };
+runInNewContext(read("public/i18n.js"), translationContext);
+const { translate } = translationContext.AriadneI18n;
+assert.equal(translate(archived), "Saved 1 source file without recognition or analysis.");
+assert.match(translate(localReceipt), /Saved 2 source files.*After connecting AI/);
+for (const name of ["runCandidateProcessing", "runJobProcessing"]) {
+  assert.match(extractPageFunction(name), /archiveResultMessage\(documents.length, selectionUnchanged\)/);
+}
 const archiveFlow = pages.slice(pages.indexOf("async function archiveSelectedSources"), pages.indexOf("function runtimeIdentity"));
 assert.match(archiveFlow, /SourceInput\.persistDurableBundle/);
 assert.match(archiveFlow, /RawSource\.persistArchive/);

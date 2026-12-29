@@ -325,6 +325,12 @@
     return [...new Set(messages)];
   }
 
+  function archiveResultMessage(count, selectionUnchanged) {
+    if (!selectionUnchanged) return `已保存 ${count} 份原件；当前选择已变化，新材料还需保存。`;
+    const receipt = `已保存 ${count} 份原件，未识别或分析。`;
+    return currentAriadneMode() === "local" ? receipt + "接入 AI 后可从上方选择原件继续。" : receipt;
+  }
+
   async function archiveSelectedSources({ sources, adapter, sourceUrl, displayName = "" }) {
     const database = await Truth.openDatabase();
     try {
@@ -430,5 +436,5 @@
     return output;
   }
 
-  window.AriadnePageServices = Object.freeze({ RuntimeGate, page, isEmbeddedDetail, delay, byId, escapeHtml, typeLabels, subtypeLabels, materialTypeLabels, factLabels, sourceTypeLabels, createDeletePopover, archiveSelectedSources, jobErrorCopy, unavailableCopy, renderSavedSources, currentAriadneMode, createCardRemovalConfirmation, personalErrorCopy, formatBytes, createLibraryEditor, sheet, currentOperationGate, runtimeLabel, setRuntimeGateMessage, prepareSelectedFiles, mapSourceReads, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText, humanReviewNotices });
+  window.AriadnePageServices = Object.freeze({ RuntimeGate, page, isEmbeddedDetail, delay, byId, escapeHtml, typeLabels, subtypeLabels, materialTypeLabels, factLabels, sourceTypeLabels, createDeletePopover, archiveSelectedSources, archiveResultMessage, jobErrorCopy, unavailableCopy, renderSavedSources, currentAriadneMode, createCardRemovalConfirmation, personalErrorCopy, formatBytes, createLibraryEditor, sheet, currentOperationGate, runtimeLabel, setRuntimeGateMessage, prepareSelectedFiles, mapSourceReads, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText, humanReviewNotices });
 })();

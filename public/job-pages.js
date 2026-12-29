@@ -23,7 +23,7 @@ window.AriadneJobPages = Object.freeze({ create(navigation) {
   const ProductShell = window.AriadneProductShell;
   const ModelImportLifecycle = window.AriadneModelImportLifecycle;
   const ModelWorkspaceUI = window.AriadneModelWorkspaceUI;
-  const { page, isEmbeddedDetail, byId, escapeHtml, createDeletePopover, prepareSelectedFiles, archiveSelectedSources, jobErrorCopy, renderSavedSources, currentAriadneMode, formatBytes, createLibraryEditor, currentOperationGate, runtimeLabel, mapSourceReads, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText } = window.AriadnePageServices;
+  const { page, isEmbeddedDetail, byId, escapeHtml, createDeletePopover, prepareSelectedFiles, archiveSelectedSources, archiveResultMessage, jobErrorCopy, renderSavedSources, currentAriadneMode, formatBytes, createLibraryEditor, currentOperationGate, runtimeLabel, mapSourceReads, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText } = window.AriadnePageServices;
   const { playPendingCardReturn, returnToCardLibrary, completeEmbeddedImport } = navigation;
   let selectedJobSource = null;
   let selectedJobSources = [];
@@ -709,9 +709,7 @@ window.AriadneJobPages = Object.freeze({ create(navigation) {
       const { documents, archive } = await archiveSelectedSources({ sources, adapter: LocalJob, sourceUrl, displayName });
       const selectionUnchanged = JSON.stringify(selectedJobSources.map(source => source.source_document_id)) === JSON.stringify(sources.map(source => source.source_document_id));
       if (selectionUnchanged) { selectedJobArchiveId = archive.source_document_id; beginJobImportLifecycle(ModelImportLifecycle.STATES.SOURCE_STORED); }
-      byId("job-page-message").textContent = selectionUnchanged
-        ? `已保存 ${documents.length} 份原件，未识别或分析。接入 AI 后可从上方选择原件继续。`
-        : `已保存 ${documents.length} 份原件；当前选择已变化，新材料还需保存。`;
+      byId("job-page-message").textContent = archiveResultMessage(documents.length, selectionUnchanged);
       byId("job-page-message").classList.remove("error");
     } catch (error) {
       byId("job-page-message").textContent = "原件保存未完成，请重试；已成功保存的文件会保留。";

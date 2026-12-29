@@ -19,7 +19,7 @@ window.AriadneCandidatePages = Object.freeze({ create(navigation) {
   const ConversationUI = window.AriadneConversationUI;
   const ProductShell = window.AriadneProductShell;
   const ModelWorkspaceUI = window.AriadneModelWorkspaceUI;
-  const { page, isEmbeddedDetail, delay, byId, escapeHtml, typeLabels, subtypeLabels, materialTypeLabels, factLabels, createDeletePopover, prepareSelectedFiles, archiveSelectedSources, renderSavedSources, currentAriadneMode, createCardRemovalConfirmation, personalErrorCopy, createLibraryEditor, sheet, currentOperationGate, runtimeLabel, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText, humanReviewNotices } = window.AriadnePageServices;
+  const { page, isEmbeddedDetail, delay, byId, escapeHtml, typeLabels, subtypeLabels, materialTypeLabels, factLabels, createDeletePopover, prepareSelectedFiles, archiveSelectedSources, archiveResultMessage, renderSavedSources, currentAriadneMode, createCardRemovalConfirmation, personalErrorCopy, createLibraryEditor, sheet, currentOperationGate, runtimeLabel, runtimeIdentity, setDetailRuntimeMode, cardSubtitleText, humanReviewNotices } = window.AriadnePageServices;
   const { playPendingCardReturn, returnToCardLibrary, completeEmbeddedImport } = navigation;
   let selectedCandidateSources = [];
   let selectedCandidateType = "Resume";
@@ -955,12 +955,10 @@ window.AriadneCandidatePages = Object.freeze({ create(navigation) {
     candidateProcessingInProgress = true;
     refreshCandidateImportGate();
     try {
-      const { documents, archive } = await archiveSelectedSources({ sources, adapter: LocalCandidate });
+      const { documents } = await archiveSelectedSources({ sources, adapter: LocalCandidate });
       const selectionUnchanged = JSON.stringify(selectedCandidateSources.map(source => source.source_document_id)) === JSON.stringify(sources.map(source => source.source_document_id));
       if (selectionUnchanged) candidateExecutionState = "ARCHIVED";
-      byId("personal-page-message").textContent = selectionUnchanged
-        ? `已保存 ${documents.length} 份原件，未识别或分析。接入 AI 后可从上方选择原件继续。`
-        : `已保存 ${documents.length} 份原件；当前选择已变化，新材料还需保存。`;
+      byId("personal-page-message").textContent = archiveResultMessage(documents.length, selectionUnchanged);
       byId("personal-page-message").classList.remove("error");
     } catch (error) {
       byId("personal-page-message").textContent = "原件保存未完成，请重试；已成功保存的文件会保留。";

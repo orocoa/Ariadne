@@ -1037,7 +1037,8 @@
     ,[/^正在读取(图片|PDF|材料)$/u, (_, kind) => `Reading ${translate(kind).toLowerCase()}`]
     ,[/^(图片|PDF|材料)已读取$/u, (_, kind) => `${translate(kind)} read`]
     ,[/^当前所选模型的(.*)能力尚未真实接通；操作已停用，不会生成模型样例，也不会静默改用本地结果。$/su, (_, subject) => `The selected model's ${subject} capability is not actually connected. This action is disabled; it will not generate a model sample or silently use a local substitute.`]
-    ,[/^已保存 (\d+) 份原件，未识别或分析。接入 AI 后可从上方选择原件继续。$/u, (_, count) => `Saved ${count} source files without recognition or analysis. After connecting AI, choose a saved source above to continue.`]
+    ,[/^已保存 (\d+) 份原件，未识别或分析。(接入 AI 后可从上方选择原件继续。)?$/u, (_, count, local) =>
+      `Saved ${count} source ${count === "1" ? "file" : "files"} without recognition or analysis.${local ? " After connecting AI, choose a saved source above to continue." : ""}`]
     ,[/^已保存 (\d+) 份原件；当前选择已变化，新材料还需保存。$/u, (_, count) => `Saved ${count} source files. The current selection changed, and new material still needs to be saved.`]
     ,[/^已生成 (\d+) 张候选卡片$/u, (_, count) => `Generated ${count} candidate cards`]
     ,[/^已选择 (\d+) 份原件。(?:\s+(.*))?$/su, (_, count, tail) => `Selected ${count} source files.${tail ? ` ${translate(tail)}` : ""}`]
