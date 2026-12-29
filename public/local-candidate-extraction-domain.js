@@ -65,8 +65,7 @@
   }
 
   async function sha256File(file) {
-    const digest = await globalThis.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    return `sha256:${[...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+    return RawSource.sha256Blob(file);
   }
 
   async function readAsDataURL(file, mediaType = mediaTypeForFile(file)) {

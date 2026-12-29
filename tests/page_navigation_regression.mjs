@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../public/v1-pages.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../public/page-navigation.js',import.meta.url),'utf8');
 const helper=source.slice(source.indexOf('  let pageFadeTimer = null;'),source.indexOf('  function installDetailCardOverlay()'));
 const pending=new Map(),classes=new Set(),visits=[],animationWrites=[];
 let reduced=false,serial=0,removedRoutes=0;

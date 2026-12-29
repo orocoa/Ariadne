@@ -1,3 +1,4 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -11,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const Runtime = require("../public/runtime-capabilities.js");
 const Truth = require("../public/truth-persistence-domain.js");
 const Local = require("../public/local-candidate-extraction-domain.js");
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 
 function file(name, text, type = "text/plain") {
   return new File([new TextEncoder().encode(text)], name, { type });
@@ -129,7 +130,7 @@ assert.doesNotMatch(pages, /Demo\.createLocalCandidateFixtures\(/);
 assert.doesNotMatch(pages, /Demo\.persistCandidateImport\(/);
 assert.doesNotMatch(pages, /Demo\.findCandidateDuplicates\(/);
 // Historical extraction contracts above remain testable; new imports archive originals only.
-assert.match(pages, /async function runCandidateProcessing\(\) \{ return archiveSelectedSources\("candidate"\); \}/);
+assert.match(extractPageFunction("runCandidateProcessing"), /archiveSelectedSources\(\{ sources, adapter: LocalCandidate/);
 assert.doesNotMatch(pages, /\/api\/local-(?:ocr|candidate-extract|candidate-image-ocr|candidate-structure)/);
 
 console.log(JSON.stringify({

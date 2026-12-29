@@ -24,7 +24,8 @@ const choice=Context.boundedHistory([{status:"SUCCEEDED",human_message:"Compare 
 assert(choice[0].assistant.includes("Option A: preserve order"));
 assert.equal(choice[1].human,"Use option A");
 assert.throws(()=>Context.boundedHistory(turns,100),/CONVERSATION_HISTORY_LIMIT/);
-assert.throws(()=>Context.boundedHistory(Array.from({length:501},()=>turns[0])),/CONVERSATION_HISTORY_LIMIT/);
+const manyShort = Array.from({length:650}, (_, i) => ({...turns[0],turn_id:`short-${i}`,human_message:`Request ${i}`,output:null}));
+assert.equal(Context.boundedHistory(manyShort).length,650);
 const snapshot=await Candidate.buildSnapshotFromDatabase(databaseFor(sourceInput()));
 const compiled=Personal.discussionContext(snapshot,'继续',[],turns);
 assert.equal(compiled.context.history[0].human,early); assert.equal(compiled.context.history.length,70);
@@ -43,14 +44,40 @@ const revision=JobContext.reviewOutcome({proposal:jobProposal,decision:'CONFIRM'
 const session=Job.createSession(revision.context_id);
 const messages=turns.map((turn,i)=>({...Job.createMessage(session,'USER',turn.human_message,turn.created_at),turn_id:turn.turn_id}));
 const jobCompile=rows=>Job.compileContext({job_revision:revision,candidate_snapshot:snapshot,candidate_delta:Candidate.candidateDelta(null,snapshot),source_excerpt_manifest:{contract_id:Manifest.source_excerpt_manifest_version,provider_view:[],status:'NOT_READ'},human_message:'Continue',messages:rows});
+const largeUsers=userHistory.map(row=>({...row,text:row.text+' complete original '.repeat(1200)}));
+assert.throws(()=>Compiler.compileContext({session:candidateSession,working_model:request.working_model,observation:request.observation,messages:largeUsers,current_user_message:current}),/CONTEXT_LIMIT/);
+const recentCandidate=Compiler.compileContext({session:candidateSession,working_model:request.working_model,observation:request.observation,messages:largeUsers,current_user_message:current,read_history:true});
+assert(recentCandidate.bounded_history.length<70 && recentCandidate.bounded_history.length>0);
+assert.equal(recentCandidate.bounded_history.at(-1).user.text,largeUsers.at(-1).text);
+assert(recentCandidate.diagnostics.trimmed_history_turn_count>0);
+const largeJob=messages.map(row=>({...row,content:row.content+' complete original '.repeat(1200)}));
+assert.throws(()=>jobCompile(largeJob),/HISTORY_LIMIT/);
+const recentJob=Job.compileContext({job_revision:revision,candidate_snapshot:snapshot,candidate_delta:Candidate.candidateDelta(null,snapshot),source_excerpt_manifest:{contract_id:Manifest.source_excerpt_manifest_version,provider_view:[],status:'NOT_READ'},human_message:'Continue',messages:largeJob,read_history:true});
+assert(recentJob.history.length<70 && recentJob.history.length>0);
+assert.equal(recentJob.history.at(-1).content,largeJob.at(-1).content);
+assert.equal(largeUsers.length,70);assert.equal(largeJob.length,70,'reading a recent window never removes the original archive');
 const job=jobCompile([...messages,{...messages[0],message_id:'foreign',conversation_id:'foreign',content:'FOREIGN_SCOPE'}]);
 assert.equal(job.history.length,70); assert.equal(job.history[0].content,early); assert(!JSON.stringify(job).includes('FOREIGN_SCOPE'));
+// Count alone must not reject complete, small histories in any of the four paths.
+assert.equal(Personal.discussionContext(snapshot,'继续',[],manyShort).context.history.length,650);
+assert.equal(Overview.discussionContext(overviewSnapshot,'继续',manyShort).history.length,650);
+const manyUsers=manyShort.map((turn,i)=>Persistence.createUserMessage({message_id:`short-human-${i}`,conversation_id:request.conversation.conversation_id,turn_id:turn.turn_id,text:turn.human_message,created_at:turn.created_at}));
+assert.equal(Compiler.compileContext({session:candidateSession,working_model:request.working_model,observation:request.observation,messages:manyUsers,current_user_message:current}).bounded_history.length,650);
+const manyJobUsers=manyShort.map(turn=>({...Job.createMessage(session,'USER',turn.human_message,turn.created_at),turn_id:turn.turn_id}));
+manyJobUsers.find=()=>{throw Error('quadratic history search');};
+manyJobUsers.indexOf=()=>{throw Error('quadratic position search');};
+assert.equal(jobCompile(manyJobUsers).history.length,650);
+const steering=[{...messages[0],turn_id:'shared',content:'Compare A and B'}, {...messages[1],turn_id:'shared',content:'Keep option A'},
+  {...Job.createMessage(session,'ASSISTANT','Option A retained'),turn_id:'shared'},
+  {...Job.createMessage(session,'ASSISTANT','Foreign answer'),turn_id:'shared',conversation_id:'foreign'},
+  {...messages[2],turn_id:null,content:'Legacy request'},Job.createMessage(session,'ASSISTANT','Legacy answer')];
+assert.deepEqual(jobCompile(steering).history.map(entry=>entry.content),['Compare A and B','Keep option A','Option A retained','Legacy request','Legacy answer']);
+assert.throws(()=>jobCompile([{...messages[0],content:'x'.repeat(200000)}]),/CONVERSATION_HISTORY_LIMIT/);
 const blocked={...snapshot,personal_history_blockers:[{origin:{turn_id:'turn-0'},human_quote:null}]};
 const guarded=Job.compileContext({job_revision:revision,candidate_snapshot:blocked,candidate_delta:Candidate.candidateDelta(null,snapshot),source_excerpt_manifest:{contract_id:Manifest.source_excerpt_manifest_version,provider_view:[],status:'NOT_READ'},human_message:'Continue',messages});
 assert(!guarded.history.some(entry=>entry.content===early)); assert.equal(guarded.history.length,69);
-// Find only human-readable saved fields. Query text is literal, Unicode-safe and never executable.
-assert(Find.matches(Find.words({title:'设计',summary:'用户研究',facts:[{label:'工具',value:'Figma'}],secret_id:'hidden-identity'}),'研究 FIGMA'));
-assert(!Find.matches(Find.words({title:'设计',secret_id:'hidden-identity'}),'hidden-identity'));
+// Follow-up query text stays literal, Unicode-safe and never executable.
+assert.equal(Find.messages, undefined, 'conversation lookup has been removed');
 assert(Find.matches('ＡＢＣ [x] 中文','abc [x]')); assert(!Find.matches('abc','.*'));
 assert(Find.matches('<script>literal</script>','<script>'));
 console.log('PASS continuity: 70 actual Human turns/long-tail/failed turn, four production compilers, foreign-scope and withdrawn-origin exclusion, explicit limits, literal local find');

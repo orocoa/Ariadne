@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,7 +16,7 @@ for(const name of ['personal-import','candidate-detail','jd-import','job-detail'
  assert.ok(html.indexOf('/conversation-attachments.js') < html.indexOf('/conversation-turn-transport.js'));
  assert.ok(html.indexOf('/conversation-attachments.js') < html.indexOf('</body>'));
 }
-const pages=fs.readFileSync(new URL('../public/v1-pages.js',import.meta.url),'utf8');
+const pages=readPageSource();
 const component=fs.readFileSync(new URL('../public/conversation-attachments.js',import.meta.url),'utf8');
 const turnTransport=fs.readFileSync(new URL('../public/conversation-turn-transport.js',import.meta.url),'utf8');
 const css=fs.readFileSync(new URL('../public/conversation-attachments.css',import.meta.url),'utf8');
@@ -25,7 +26,7 @@ assert.match(component,/form.addEventListener\("paste"/);
 assert.match(component,/form.addEventListener\("drop"/);
 assert.match(component,/text.setRangeText\(pastedText/);
 assert.match(component,/state.files.splice/);
-assert.match(component,/addButton.disabled = state.busy/);
+assert.match(component,/addButton.disabled = locked\(\)/);
 assert.match(component,/state.urls.get\(file\) \|\| URL.createObjectURL\(file\)/);
 for (const stage of ['CHECKING_CAPABILITY','READING_AND_HASHING','SAVED_LOCALLY','MODEL_REQUEST','COMPLETED','FAILED']) assert.ok(component.includes(stage));
 assert.match(component,/已安全保存在本机/);
@@ -41,13 +42,14 @@ for(const page of ['personal-understanding','job-overview']) {
 }
 assert.match(pages,/\["PDF", "IMAGE", "DOCX"\]\.includes\(source.source_type\)/);
 assert.match(pages,/\["PDF", "IMAGE", "DOCX"\]\.includes\(selectedCandidateSources\[0\]\?\.source_type\)/);
-assert.match(turnTransport,/attachments \? await attachments\.prepare\(request, domain\) : request/);
+assert.match(turnTransport,/AriadneAIComposer\?\.prepareRequest\(request, domain\)/);
+assert.match(turnTransport,/attachments \? await attachments\.prepare\(prepared, domain\) : prepared/);
 assert.match(turnTransport,/attachments\?\.stage\(request, "MODEL_REQUEST"\)/);
 assert.match(turnTransport,/const responsePromise = .*\.fetch\(endpoint/);
 assert.match(turnTransport,/attachments\?\.dispatch\(request\)/);
 assert.ok(turnTransport.indexOf('attachments?.dispatch(request)') < turnTransport.indexOf('await responsePromise'));
-assert.match(turnTransport,/attachments\?\.finish\(request, true, null, result\)/);
-assert.match(turnTransport,/attachments\?\.finish\(request, false, error\)/);
+assert.match(turnTransport,/turn\.attachments\?\.finish\(turn.request, ok, error \|\| turn.error, turn.result\)/);
+assert.doesNotMatch(turnTransport.slice(turnTransport.indexOf("  async function execute("), turnTransport.indexOf("  function settle(")), /attachments\?\.finish/);
 for(const domain of ['CANDIDATE','JOB']) assert.ok(pages.includes(`domain: "${domain}"`));
 for(const [file,domain] of [['personal-understanding-domain.js','PERSONAL'],['job-overview-domain.js','JOB_OVERVIEW']]) {
  const text=fs.readFileSync(new URL(`../public/${file}`,import.meta.url),'utf8');

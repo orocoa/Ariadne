@@ -1,11 +1,9 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-const source = readFileSync(new URL('../public/v1-pages.js', import.meta.url), 'utf8');
-function functionSource(name, next) {
-  const start = source.indexOf(`  ${name}`), end = source.indexOf(`  ${next}`, start);
-  assert.ok(start >= 0 && end > start); return source.slice(start, end);
-}
+const source = readPageSource();
+function functionSource(signature) { return extractPageFunction(signature.match(/function (\w+)\(/)[1]); }
 const mapCode = functionSource('async function mapSourceReads(', 'function prepareCurrentJobPaste(');
 const mapSourceReads = vm.runInNewContext(`${mapCode}; mapSourceReads`, {});
 let active = 0, peak = 0, started = [];
@@ -24,7 +22,7 @@ assert.deepEqual(started, [0, 1]); assert.equal(settled, true, 'all in-flight re
 const controller = new AbortController(); controller.abort();
 await assert.rejects(mapSourceReads([0, 1], () => assert.fail('cancelled read cannot start'), controller.signal), { name: 'AbortError' });
 
-const prepareCode = functionSource('function prepareCurrentJobPaste(', 'function initJobImport(');
+const prepareCode = extractPageFunction('applyJobSelectionState') + '\n' + extractPageFunction('prepareCurrentJobPaste');
 let completeHash, opened = 0, closed = 0, reads = 0, renders = 0;
 const input = { value: 'first paste' };
 const context = {
@@ -71,7 +69,8 @@ console.log('frontend input work: bounded ordered source reads, cancellation/fai
 const { createRequire } = await import('node:module');
 const require = createRequire(import.meta.url);
 const Truth = require('../public/truth-persistence-domain.js');
-const countSource = functionSource('async function readWorkspaceCounts(', 'async function initWorkspace(');
+const workspaceSource = readFileSync(new URL('../public/workspace.js', import.meta.url), 'utf8');
+const countSource = workspaceSource.slice(workspaceSource.indexOf('  async function readWorkspaceCounts('), workspaceSource.indexOf('  async function initWorkspace('));
 const revision = (type, id, version, items = []) => ({ context_type: type, context_id: id, version, authority: Truth.AUTHORITY.revision, payload: { items } });
 const data = {
   candidate_context_revisions: [revision('CANDIDATE', 'c1', 1, [{ item_id: 'old' }]), revision('CANDIDATE', 'c1', 2, [{ item_id: 'kept' }, { item_id: 'removed' }]), revision('CANDIDATE', 'c2', 1, [{ item_id: 'another' }])],
@@ -90,6 +89,7 @@ const countContext = {
       setImmediate(() => tx.oncomplete()); return tx;
     },
   }) },
+  FileLibrary: require('../public/file-library-domain.js'),
   LocalCandidateReview: require('../public/local-candidate-review-domain.js'), JobContext: require('../public/job-context-domain.js'),
   LocalJobLifecycle: require('../public/local-job-lifecycle-domain.js'), Demo: { DEMO_STORES: { candidates: 'demo_candidate_items', jobs: 'demo_job_contexts' } },
 };
@@ -98,4 +98,17 @@ const counts = await countContext.readWorkspaceCounts();
 assert.equal(counts.candidateCount, 3, 'latest Candidate revisions and per-item removals determine the count');
 assert.equal(counts.jobCount, 2, 'latest Jobs, lifecycle removals, legacy duplicates and unconfirmed drafts keep their existing semantics');
 assert.equal(transactions, 1); assert.equal(countClosed, 1); assert.equal(storesRead.includes('source_documents'), false);
-console.log('workspace count: single read-only snapshot, current revisions, item removals, legacy dedupe and no source loading PASS');
+data.source_documents = [
+  {contract_id:'ariadne-source-document-v1',source_document_id:'unorganized-candidate',material_type:'CANDIDATE',filename:'resume.txt',local_reference:'stored'},
+  {contract_id:'ariadne-source-document-v1',source_document_id:'unorganized-job',material_type:'JOB',filename:'role.txt',local_reference:'stored'},
+  {contract_id:'ariadne-source-document-v1',source_document_id:'removed-job-source',material_type:'JOB',filename:'removed.txt',local_reference:'stored'},
+];
+for (const entry of data.job_context_revisions.filter(r=>r.context_id==='j2')) entry.provenance={source_document_ids:['removed-job-source']};
+let metadataReads=0;
+const originalOpen=countContext.Truth.openDatabase;
+countContext.Truth.openDatabase=async()=>({...await originalOpen(),getAllMetadata:async name=>{metadataReads++;assert.equal(name,'source_documents');return structuredClone(data.source_documents);}});
+const withOriginals=await countContext.readWorkspaceCounts();
+assert.equal(withOriginals.candidateCount,4,'saved original appears immediately in personal cards');
+assert.equal(withOriginals.jobCount,3,'removed jobs are not resurrected as raw cards');
+assert.equal(metadataReads,1);assert.equal(storesRead.includes('source_documents'),false,'original blobs are never loaded for counts');
+console.log('workspace count: current context snapshot, metadata-only originals, removed cards and legacy dedupe PASS');

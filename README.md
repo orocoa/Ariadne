@@ -2,7 +2,7 @@
 
 Ariadne helps you organize résumés and project materials, understand a target role, and review AI suggestions alongside the original sources. You choose which changes to save.
 
-[Install Ariadne Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity) · [Setup guide](docs/current/ARIADNE_SKILL.md) · [中文说明](README.zh-CN.md)
+[Install Ariadne Skill](https://github.com/orocoa/Ariadne/releases/latest) · [Setup guide](docs/current/ARIADNE_SKILL.md) · [中文说明](README.zh-CN.md)
 
 Ask Codex to install the complete ZIP from the release above, verify the published SHA-256, and preserve your existing workspace when upgrading. Then send `$ariadne 打开 Ariadne`.
 
@@ -39,9 +39,11 @@ You can keep the original documents, review suggestions, and save the changes yo
 ## Release notes
 
 <details>
-<summary><strong>Current Skill (2026-10-14) and historical publication status</strong> — click to expand</summary>
+<summary><strong>Current Skill (2026-12-29) and historical publication status</strong> — click to expand</summary>
 
-2026-10-14: The latest [complete Skill release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity), built from `d18feb1`, retains scoped conversation requirements and full prior résumés after profile updates, adds local text finding, and includes the completed correction and PDF fixes. The local Skill, production website/API, and website installation metadata now use this release; original data, authentication, and model choices are preserved. [Publication status](docs/current/RELEASE_20261014_CONTINUITY.md).
+[December 29, 2026](https://github.com/orocoa/Ariadne/releases/tag/skill-20261229-evidence) · Review individual changes before saving, resume unfinished edits, follow links between job requirements and original evidence, and track next steps for each role.
+
+October 14, 2026 · The [complete Skill release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity), built from `d18feb1`, retains scoped conversation requirements and full prior résumés after profile updates, adds local text finding, and includes the completed correction and PDF fixes. The local Skill, production website/API, and website installation metadata now use this release; original data, authentication, and model choices are preserved. [Publication status](docs/current/RELEASE_20261014_CONTINUITY.md).
 
 Historical release status recorded on 2026-10-13: The [complete Skill release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261013-source-icons) adds automatic qualification of new Codex models, Enter to send / Shift+Enter for a newline, and recognizable Job-source names and original downloads with unfilled icon actions. It also fixes source-switch races and preserves names during direct Model imports. The website installation entry now provides this release; the Web/API product runtime remains on September 28 (`126c775`). Existing model choices and the import default are preserved. [Changes](CHANGELOG.md).
 

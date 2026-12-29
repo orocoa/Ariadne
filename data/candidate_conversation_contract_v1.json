@@ -1,24 +1,26 @@
 {
-  "manifest_version": "ariadne-candidate-conversation-contract-manifest-v8",
-  "semantic_action_version": "ariadne-semantic-candidate-action-v5",
+  "manifest_version": "ariadne-candidate-conversation-contract-manifest-v9",
+  "semantic_action_version": "ariadne-semantic-candidate-action-v6",
   "runtime_contracts": {
     "request_contract_version": "ariadne-candidate-conversation-runtime-request-v3",
     "result_contract_version": "ariadne-candidate-conversation-runtime-result-v3",
-    "adapter_version": "deepseek-candidate-conversation-v9",
-    "prompt_version": "candidate-conversation-semantic-prompt-v8",
-    "request_config_version": "deepseek-candidate-conversation-request-v9"
+    "adapter_version": "deepseek-candidate-conversation-v10",
+    "prompt_version": "candidate-conversation-semantic-prompt-v9",
+    "request_config_version": "deepseek-candidate-conversation-request-v10"
   },
   "canonical_action_version": "ariadne-candidate-conversation-action-v1",
   "actions": [
     "NO_CHANGE",
     "PATCH_ITEM",
     "PATCH_MULTIPLE_ITEMS",
+    "PROPOSE_REMOVE_ITEM",
     "ASK_CLARIFICATION",
     "EXPLAIN"
   ],
   "semantic_actions": [
     "PATCH_ITEM",
     "PATCH_MULTIPLE_ITEMS",
+    "PROPOSE_REMOVE_ITEM",
     "ASK_CLARIFICATION",
     "EXPLAIN"
   ],
@@ -152,7 +154,7 @@
     "DISMISSED"
   ],
   "limits": {
-    "human_message": 8000,
+    "human_message": 64000,
     "message": 4000,
     "clarification": 4000,
     "patches": 32,
@@ -292,6 +294,11 @@
       "clarification": null
     },
     "action_shapes": {
+      "PROPOSE_REMOVE_ITEM": {
+        "message": "OMITTED",
+        "clarification": "OMITTED_OR_NULL",
+        "patches": { "minimum": 0, "maximum": 0 }
+      },
       "PATCH_ITEM": {
         "message": "OMITTED",
         "clarification": "OMITTED_OR_NULL",

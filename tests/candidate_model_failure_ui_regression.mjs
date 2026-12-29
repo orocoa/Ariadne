@@ -1,9 +1,10 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const source = fs.readFileSync(new URL('../public/v1-pages.js', import.meta.url), 'utf8');
-const extract = (name, next) => source.slice(source.indexOf(`  function ${name}(`), source.indexOf(`  function ${next}(`));
+const source = readPageSource();
+const extract = name => extractPageFunction(name);
 const elements = new Map();
 const element = id => {
   if (!elements.has(id)) elements.set(id, { textContent: '', open: false, classList: { add() {}, remove() {} }, showModal() { this.open = true; } });

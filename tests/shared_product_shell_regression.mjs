@@ -1,3 +1,6 @@
+import { assertOriginalArchiveOrder } from './helpers/archive-order.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
+import { assertCurrentConversationScripts } from "./helpers/page-scripts.mjs";
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,25 +12,9 @@ import vm from "node:vm";
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
-function assertCurrentConversationScripts(html) {
-  const scripts = [...html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script\s+src="([^"]+)"\s*>\s*<\/script>/g)]
-    .map(match => new URL(match[1].replaceAll("&amp;", "&"), "https://ariadne.test"));
-  const loaded = pathname => {
-    const matches = scripts.map((url, index) => ({ url, index })).filter(item => item.url.pathname === pathname);
-    assert.equal(matches.length, 1, `${pathname} must be loaded once as an executable script`);
-    assert.equal(matches[0].url.origin, "https://ariadne.test", `${pathname} must use the local module`);
-    return matches[0];
-  };
-  const pages = loaded("/v1-pages.js"), ui = loaded("/conversation-ui-domain.js"), shell = loaded("/product-shell-domain.js");
-  for (const { url } of [pages, ui]) {
-    assert.deepEqual(url.searchParams.getAll("v"), [url.pathname === "/v1-pages.js" ? "understanding-consistency-20261014" : "chat-history-20261014"]);
-    assert.deepEqual(url.searchParams.getAll("resume-stage"), ["1"]);
-  }
-  assert(ui.index < pages.index, "shared conversation UI must load before the page binding");
-  assert(shell.index < pages.index, "shared product shell must load before the page binding");
-}
+
 const ProductShell = require("../public/product-shell-domain.js");
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
 const styles = resolveVICSS(read("public/styles.css"));
 const candidateImport = read("public/personal-import.html");
 const jobImport = read("public/jd-import.html");
@@ -110,18 +97,7 @@ assert.equal((pages.match(/ProductShell\.bindWorkspaceShell\(document,/g) || [])
 assert.equal((pages.match(/ProductShell\.bindImportShell\(document\)/g) || []).length, 2);
 assert.equal((pages.match(/ProductShell\.createDetailEditController/g) || []).length, 2);
 // Exercise the real entrypoint: a debounced paste must finish before archiving.
-const jobEntryCode = pages.slice(pages.indexOf("  async function runJobProcessing("), pages.indexOf("  function jobReviewMarkup("));
-let finishPreparation;
-const prepared = new Promise(resolve => { finishPreparation = resolve; }), archived = [];
-const runJobProcessing = vm.runInNewContext(`${jobEntryCode}; runJobProcessing`, {
-  prepareCurrentJobPaste: () => prepared,
-  archiveSelectedSources: kind => { archived.push(kind); return "synthetic archive result"; },
-});
-const pendingArchive = runJobProcessing();
-assert.deepEqual(archived, [], "archive must wait for pending paste preparation");
-finishPreparation();
-assert.equal(await pendingArchive, "synthetic archive result");
-assert.deepEqual(archived, ["job"], "completed paste enters the shared Job archive exactly once");
+await assertOriginalArchiveOrder();
 assert.match(pages, /ProductShell\.setFeedback\(byId\("candidate-workspace-save-status"/);
 assert.match(pages, /ProductShell\.setFeedback\(byId\("job-workspace-save-status"/);
 assert.match(pages, /ProductShell\.bindDetailShell\(document,/);

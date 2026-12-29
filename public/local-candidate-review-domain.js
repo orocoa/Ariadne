@@ -4,50 +4,23 @@
   const truth = root.AriadneTruthPersistence || (typeof module === "object" && module.exports ? require("./truth-persistence-domain.js") : null);
   const lifecycle = root.AriadneLocalContextLifecycle || (typeof module === "object" && module.exports ? require("./local-context-lifecycle-domain.js") : null);
   const rawSource = root.AriadneRawSourceStorage || (typeof module === "object" && module.exports ? require("./raw-source-storage-domain.js") : null);
-  const api = factory(truth, lifecycle, rawSource);
+  const cards = root.AriadneCandidateCards || (typeof module === "object" && module.exports ? require("./candidate-card-repository.js") : null);
+  const api = factory(truth, lifecycle, rawSource, cards);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadneLocalCandidateReview = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function createLocalCandidateReview(Truth, Lifecycle, RawSource) {
+}(typeof globalThis !== "undefined" ? globalThis : this, function createLocalCandidateReview(Truth, Lifecycle, RawSource, Cards) {
   if (!Truth || !Lifecycle || !RawSource) throw new Error("candidate_review_dependencies_required");
   const id = (prefix) => `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
   const now = () => new Date().toISOString();
 
-  function getAll(database, storeName) {
-    if (storeName === "source_documents" && database.getAllMetadata) return database.getAllMetadata(storeName);
-    return new Promise((resolve, reject) => {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error || new Error("persistence_read_failed"));
-    });
-  }
-
+  const getAll = Cards.getAll;
   const safeIdPart = (value) => String(value || "item").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "");
   function contextIdFor(proposal) {
     const itemId = proposal?.payload?.items?.[0]?.item_id;
     return `candidate-context-${safeIdPart(proposal.source_document_ids[0])}-${safeIdPart(itemId)}`;
   }
-  function latestRevision(revisions, contextId) {
-    return (revisions || []).filter((item) => item.context_id === contextId).sort((a, b) => b.version - a.version)[0] || null;
-  }
-  function latestConfirmedRevisions(revisions) {
-    const latest = new Map();
-    (revisions || []).filter((item) => item.context_type === "CANDIDATE" && item.authority === Truth.AUTHORITY.revision).forEach((item) => {
-      const current = latest.get(item.context_id);
-      if (!current || item.version > current.version) latest.set(item.context_id, item);
-    });
-    return [...latest.values()];
-  }
-  function candidateItemKey(contextId, itemId) { return `${contextId}|${itemId}`; }
-  function removedItemKeys(lifecycleRecords) {
-    return new Set((lifecycleRecords || []).filter((record) => record?.state === "REMOVED" && record?.authority === Truth.AUTHORITY.lifecycle).map((record) => candidateItemKey(record.context_id, record.item_id)));
-  }
-  function activeConfirmedRevisions(revisions, lifecycleRecords) {
-    const removed = removedItemKeys(lifecycleRecords);
-    return latestConfirmedRevisions(revisions).map((revision) => ({
-      ...revision,
-      payload: { ...revision.payload, items: (revision.payload.items || []).filter((item) => !removed.has(candidateItemKey(revision.context_id, item.item_id))) },
-    })).filter((revision) => revision.payload.items.length);
-  }
+  const { latestRevision, latestConfirmedRevisions, candidateItemKey, removedItemKeys, activeConfirmedRevisions,
+    userEditOutcome, readCard, saveCard, persistUserEdit, removalRecord, removeCard, persistRemoval } = Cards;
   function splitPendingProposal(proposal) {
     const items = proposal?.payload?.items || [];
     if (proposal?.status !== "AWAITING_REVIEW" || items.length <= 1) return [proposal];
@@ -61,7 +34,9 @@
     }));
   }
   function ensureItemProposalQueue(database, proposals) {
-    const targets = (proposals || []).filter((proposal) => proposal.status === "AWAITING_REVIEW" && proposal.payload?.items?.length > 1);
+    const targets = (proposals || []).filter(proposal =>
+      proposal.proposal_type === "CANDIDATE_CONTEXT" && proposal.payload?.contract_id === "ariadne-local-candidate-proposal-payload-v1"
+      && proposal.status === "AWAITING_REVIEW" && proposal.payload.items?.length > 1);
     if (!targets.length) return Promise.resolve(proposals || []);
     const replacements = targets.flatMap(splitPendingProposal);
     const targetIds = new Set(targets.map((proposal) => proposal.proposal_id));
@@ -94,113 +69,6 @@
     const currentRevision = latestRevision(revisions, contextIdFor(proposal));
     const outcome = outcomeFor({ proposal, decision, acceptedPayload, currentRevision });
     return Truth.persistReviewOutcome(database, outcome);
-  }
-
-  function userEditOutcome(currentRevision, itemId, editedItem, reviewedAt = now()) {
-    const current = Truth.validateContextRevision(currentRevision);
-    if (current.context_type !== "CANDIDATE" || !String(editedItem?.title || "").trim()) throw new Error("candidate_user_edit_invalid");
-    const itemIndex = (current.payload.items || []).findIndex((item) => item.item_id === itemId);
-    if (itemIndex < 0) throw new Error("candidate_item_not_found");
-    const payload = structuredClone(current.payload);
-    payload.items[itemIndex] = structuredClone(editedItem);
-    payload.user_edits = [...(payload.user_edits || []), { support_relation: "USER_CONFIRMED", edited_at: reviewedAt, paths: [`/items/${itemIndex}`] }];
-    if (current.contract_id === "ariadne-context-revision-v2") throw new Error("candidate_workspace_user_edit_requires_working_acceptance");
-    const review = Truth.validateReviewDecision({ contract_id: "ariadne-context-review-decision-v1", review_id: id("review-candidate-edit"), proposal_id: current.confirmed_from_proposal_id, decision: "EDIT_AND_CONFIRM", reviewed_at: reviewedAt, accepted_payload: payload, authority: Truth.AUTHORITY.review });
-    const revision = Truth.validateContextRevision({ ...current, revision_id: `${current.context_id}-v${current.version + 1}-${id("revision").slice(-8)}`, version: current.version + 1, previous_revision_id: current.revision_id, review_decision_id: review.review_id, created_at: reviewedAt, payload });
-    return Object.freeze({ review_decision: review, revision });
-  }
-
-  function persistUserEdit(database, currentRevision, itemId, editedItem, { working_model = null } = {}) {
-    const outcome = userEditOutcome(currentRevision, itemId, editedItem);
-    const workingModel = working_model ? Truth.validateCandidateWorkingModel(working_model) : null;
-    if (workingModel && (!currentRevision.provenance.source_document_ids.includes(workingModel.source_document_id)
-      || !(workingModel.payload.items || []).some((item) => item.item_id === itemId))) throw new Error("candidate_working_model_source_mismatch");
-    return new Promise((resolve, reject) => {
-      const stores = ["context_review_decisions", "candidate_context_revisions", ...(workingModel ? ["candidate_working_models"] : [])];
-      const transaction = database.transaction(stores, "readwrite");
-      let contractError = null;
-      let revisionReady = false;
-      let workingReady = !workingModel;
-      const writeWhenReady = () => {
-        if (!revisionReady || !workingReady || contractError) return;
-        if (workingModel) transaction.objectStore("candidate_working_models").add(structuredClone(workingModel));
-        if (outcome.review_decision) transaction.objectStore("context_review_decisions").add(structuredClone(outcome.review_decision));
-        transaction.objectStore("candidate_context_revisions").add(structuredClone(outcome.revision));
-      };
-      const request = transaction.objectStore("candidate_context_revisions").getAll();
-      request.onsuccess = () => {
-        const head = latestRevision(request.result || [], outcome.revision.context_id);
-        if (!head || head.revision_id !== currentRevision.revision_id || head.version !== currentRevision.version) {
-          contractError = new Error("context_version_conflict");
-          transaction.abort();
-          return;
-        }
-        revisionReady = true;
-        writeWhenReady();
-      };
-      request.onerror = () => { contractError = request.error || new Error("candidate_revision_read_failed"); transaction.abort(); };
-      if (workingModel) {
-        const workingRequest = transaction.objectStore("candidate_working_models").getAll();
-        workingRequest.onsuccess = () => {
-          const head = (workingRequest.result || []).filter((model) => model.source_document_id === workingModel.source_document_id).sort((a, b) => b.version - a.version)[0];
-          if (workingModel.version !== (head?.version || 0) + 1 || workingModel.previous_working_model_id !== (head?.working_model_id || null)) {
-            contractError = new Error("candidate_working_model_stale");
-            transaction.abort();
-            return;
-          }
-          workingReady = true;
-          writeWhenReady();
-        };
-        workingRequest.onerror = () => { contractError = workingRequest.error || new Error("candidate_working_model_read_failed"); transaction.abort(); };
-      }
-      transaction.oncomplete = () => resolve(outcome);
-      transaction.onerror = () => reject(contractError || transaction.error || new Error("candidate_user_edit_failed"));
-      transaction.onabort = () => reject(contractError || transaction.error || new Error("candidate_user_edit_aborted"));
-    });
-  }
-
-  function removalRecord(currentRevision, itemId, removedAt = now()) {
-    const current = Truth.validateContextRevision(currentRevision);
-    if (current.context_type !== "CANDIDATE") throw new Error("candidate_context_removal_type_invalid");
-    if (!(current.payload.items || []).some((item) => item.item_id === itemId)) throw new Error("candidate_item_not_found");
-    return Truth.validateCandidateContextLifecycle({
-      contract_id: "ariadne-candidate-context-lifecycle-v1",
-      lifecycle_id: id("candidate-context-removal"),
-      context_id: current.context_id,
-      item_id: itemId,
-      state: "REMOVED",
-      removed_from_revision_id: current.revision_id,
-      removed_at: removedAt,
-      reason: "USER_REMOVED",
-      authority: Truth.AUTHORITY.lifecycle,
-    });
-  }
-
-  function persistRemoval(database, currentRevision, itemId) {
-    const removal = removalRecord(currentRevision, itemId);
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction(["candidate_context_revisions", "candidate_context_lifecycle"], "readwrite");
-      let contractError = null;
-      let revisions = null;
-      let lifecycleRecords = null;
-      const abortWith = (error) => { contractError = error; transaction.abort(); };
-      const writeWhenReady = () => {
-        if (!revisions || !lifecycleRecords) return;
-        const head = latestRevision(revisions, removal.context_id);
-        if (!head || head.revision_id !== currentRevision.revision_id || head.version !== currentRevision.version) return abortWith(new Error("context_version_conflict"));
-        if (removedItemKeys(lifecycleRecords).has(candidateItemKey(removal.context_id, removal.item_id))) return abortWith(new Error("candidate_item_already_removed"));
-        transaction.objectStore("candidate_context_lifecycle").add(structuredClone(removal));
-      };
-      const revisionRequest = transaction.objectStore("candidate_context_revisions").getAll();
-      revisionRequest.onsuccess = () => { revisions = revisionRequest.result || []; writeWhenReady(); };
-      revisionRequest.onerror = () => abortWith(revisionRequest.error || new Error("candidate_revision_read_failed"));
-      const lifecycleRequest = transaction.objectStore("candidate_context_lifecycle").getAll();
-      lifecycleRequest.onsuccess = () => { lifecycleRecords = lifecycleRequest.result || []; writeWhenReady(); };
-      lifecycleRequest.onerror = () => abortWith(lifecycleRequest.error || new Error("candidate_lifecycle_read_failed"));
-      transaction.oncomplete = () => resolve(removal);
-      transaction.onerror = () => reject(contractError || transaction.error || new Error("candidate_context_removal_failed"));
-      transaction.onabort = () => reject(contractError || transaction.error || new Error("candidate_context_removal_aborted"));
-    });
   }
 
   function sourceImportState(sourceId, records) {
@@ -306,5 +174,5 @@
     });
   }
 
-  return Object.freeze({ getAll, contextIdFor, latestRevision, latestConfirmedRevisions, candidateItemKey, removedItemKeys, activeConfirmedRevisions, splitPendingProposal, ensureItemProposalQueue, reviewDecision, editedPayload, outcomeFor, persistDecision, userEditOutcome, persistUserEdit, removalRecord, persistRemoval, sourceImportState, isFullyCompletedSource, legacySourceIdFor, removeLegacyContext, hardDeleteLegacySource, sourceHardDeletePlan, persistSourceHardDelete });
+  return Object.freeze({ getAll, contextIdFor, latestRevision, latestConfirmedRevisions, candidateItemKey, removedItemKeys, activeConfirmedRevisions, splitPendingProposal, ensureItemProposalQueue, reviewDecision, editedPayload, outcomeFor, persistDecision, userEditOutcome, readCard, prepareConversation: Cards.prepareConversation, saveCard, persistUserEdit, removalRecord, removeCard, persistRemoval, sourceImportState, isFullyCompletedSource, legacySourceIdFor, removeLegacyContext, hardDeleteLegacySource, sourceHardDeletePlan, persistSourceHardDelete });
 }));

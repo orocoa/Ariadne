@@ -67,7 +67,7 @@
       ai_conversation: "supported",
     }),
     discovery_source: "qualification_2026-09-08",
-    adapter_version: "deepseek-candidate-conversation-v9",
+    adapter_version: "deepseek-candidate-conversation-v10",
     delivery_method: "compiled_context_text",
   });
   const JOB_CONVERSATION_MODEL_ADAPTER = Object.freeze({
@@ -145,7 +145,7 @@
       || (globalThis.AriadneProduct?.kind === "skill" && globalThis.AriadneModelSettings?.descriptor("codex", normalized.model)?.qualification))) {
       const domain = modelDescriptorForRuntime({ mode: "model", provider: "deepseek", model: "deepseek-flash" }, operation);
       return Object.freeze({ ...domain, provider_id: "codex", model_id: normalized.model, protocol: "CODEX_APP_SERVER",
-        discovery_source: "ariadne_codex_visual_qualification", adapter_version: domain.adapter_version?.replace(/^deepseek-/, "codex-") ?? null });
+        discovery_source: "codex_model_list_and_complete_pdf_adapter", adapter_version: domain.adapter_version?.replace(/^deepseek-/, "codex-") ?? null });
     }
     if (normalized.provider === CANDIDATE_PDF_MODEL_ADAPTER.provider_id && normalized.model === CANDIDATE_PDF_MODEL_ADAPTER.model_id) {
       if (operation === "job_conversation") return JOB_CONVERSATION_MODEL_ADAPTER;

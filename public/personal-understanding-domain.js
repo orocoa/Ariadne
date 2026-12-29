@@ -135,28 +135,26 @@
     await Memory.write(database, "personal_understanding_snapshots", record);
     return { snapshot: { ...fresh, personal_understanding: record }, calls, usage, cached: false };
   }
-  function discussionContext(snapshot, humanMessage, memories, turns) {
+  function discussionContext(snapshot, humanMessage, memories, turns, { readHistory = false } = {}) {
     // Retraction/replacement/source invalidation must not resurrect the same
     // claim through its original chat turn. Visible history is not deleted.
     const conversationalTurns = turns.filter(turn => !(snapshot.personal_history_blockers || []).some(entry => entry.origin?.turn_id === turn.turn_id
       || (entry.human_quote && turn.created_at <= entry.invalidated_at && turn.human_message?.includes(entry.human_quote))));
-    let budget = Contract.limits.evidence_bytes, selected, context, localMemories;
-    do {
-      selected = Context.select(snapshot, humanMessage, budget);
-      const refs = new Set(Context.records(selected).map((entry) => entry.identity));
-      localMemories = Memory.active(memories).filter((entry) => refs.has(`memory:${entry.memory_id}`)).map((entry, index) => ({ ...entry, ref: `memory-${index + 1}` }));
-      context = { candidate: selected.provider_view, overview: overviewFor(snapshot), coverage: selected.context_coverage, personal_context: Context.savedContext(snapshot),
-        catalog: Context.catalog(snapshot),
-        memories: localMemories.map((entry) => ({ ref: entry.ref, kind: entry.kind, text: entry.text })),
-        history: Context.boundedHistory(conversationalTurns, 200000, { assistantCurrent: turn => turn.source_fingerprint === snapshot.aggregate_fingerprint }),
-        history_policy: "Human words are conversational self-reports, not saved facts. Older assistant conclusions are omitted when evidence changes. Current corrections take precedence; do not treat omission as denial." };
-      budget -= 2000;
-    } while (Context.bytes(context) > Contract.limits.discussion_context_bytes && budget >= 2000);
+    const active = Memory.active(memories);
+    const base = { overview: overviewFor(snapshot), personal_context: Context.savedContext(snapshot), catalog: Context.catalog(snapshot),
+      history: Context.boundedHistory(conversationalTurns, 200000, { readHistory, assistantCurrent: turn => turn.source_fingerprint === snapshot.aggregate_fingerprint }),
+      history_policy: "Recent complete turns; older originals can be read with the conversation tool when available. Human words are self-reports, not saved facts. Current corrections and materials supersede historical assistant conclusions." };
+    const memoryCost = Context.bytes(active.map(entry => ({ ref: `memory-${active.length}`, kind: entry.kind, text: entry.text })));
+    const budget = Math.max(0, Contract.limits.discussion_context_bytes - Context.bytes(base) - memoryCost - 2000);
+    const selected = Context.select(snapshot, humanMessage, budget), refs = new Set(Context.records(selected).map(entry => entry.identity));
+    const localMemories = active.filter(entry => refs.has(`memory:${entry.memory_id}`)).map((entry, index) => ({ ...entry, ref: `memory-${index + 1}` }));
+    const context = { ...base, candidate: selected.provider_view, coverage: selected.context_coverage,
+      memories: localMemories.map(entry => ({ ref: entry.ref, kind: entry.kind, text: entry.text })) };
     if (Context.bytes(context) > Contract.limits.discussion_context_bytes) throw new Error("PERSONAL_CONTEXT_LIMIT");
     return { context, selected, memories: localMemories };
   }
   async function discuss(database, { human_message, runtime_snapshot, consent, origin = { type: "PERSONAL" }, call = callRuntime, onProgress = () => {} }) {
-    const humanMessage = Memory.text(human_message, Contract.limits.human_message);
+    let humanMessage = Memory.text(human_message, Contract.limits.human_message);
     const turn = { turn_id: Memory.id("personal-turn"), kind: "DISCUSSION", created_at: Memory.now(), human_message: humanMessage, origin: clone(origin), status: "SENDING", output: null };
     await Memory.write(database, "personal_conversation_turns", turn);
     try {
@@ -167,10 +165,14 @@
       const snapshot = await Candidate.buildSnapshotFromDatabase(database);
       const runtimeIdentity = Context.runtimeIdentity(runtime_snapshot);
       const [memories, turns] = await Promise.all([Memory.getAll(database, "personal_memory_revisions"), Memory.getAll(database, "personal_conversation_turns")]);
-      const compiled = discussionContext({ ...snapshot, personal_understanding: snapshot.personal_understanding?.runtime_identity === runtimeIdentity ? snapshot.personal_understanding : null }, humanMessage, memories, turns.sort((a, b) => a.created_at.localeCompare(b.created_at)));
+      const compiled = discussionContext({ ...snapshot, personal_understanding: snapshot.personal_understanding?.runtime_identity === runtimeIdentity ? snapshot.personal_understanding : null }, humanMessage, memories, turns.sort((a, b) => a.created_at.localeCompare(b.created_at)), { readHistory: runtime_snapshot.provider === "codex" });
       onProgress("正在结合个人资料回应…");
-      const request = { ...requestFor("DISCUSS", compiled.context, humanMessage, runtime_snapshot, consent), request_id: turn.turn_id };
-      const result = await call(request); const output = validateResult(result, request);
+      let request = { ...requestFor("DISCUSS", compiled.context, humanMessage, runtime_snapshot, consent), request_id: turn.turn_id };
+      globalThis.AriadneConversationTurnTransport?.watchSteering(request, async human => {
+        humanMessage = human; turn.human_message = human;
+        await Memory.write(database, "personal_conversation_turns", turn, { replace: true });
+      });
+      const result = await call(request); request = globalThis.AriadneConversationTurnTransport?.effectiveRequest(request) || request; const output = validateResult(result, request);
       Memory.text(output.message, 6000);
       if (!Array.isArray(output.proposals) || output.proposals.length > 4 || !Array.isArray(output.card_proposals) || output.card_proposals.length > Contract.limits.card_proposals_per_turn) throw new Error("PERSONAL_OUTPUT_INVALID");
       const fresh = await Candidate.buildSnapshotFromDatabase(database);
@@ -185,7 +187,7 @@
         context: compiled.context, snapshot, runtime_snapshot, turn_id: turn.turn_id });
       const resumePrepared = await ResumeSupport().prepareResult(database, request, result);
       const resumeMetadata = ResumeSupport().metadata(resumePrepared);
-      const completed = { ...turn, runtime_snapshot: clone(runtime_snapshot), status: "SUCCEEDED", output: { message: output.message, deliverable: Delivery.fromResult(result), ...(resumeMetadata ? { resume_task: resumeMetadata } : {}), web_search: Delivery.searchFromResult(result) }, source_fingerprint: snapshot.aggregate_fingerprint,
+      const completed = { ...turn, runtime_snapshot: clone(runtime_snapshot), execution_receipt: result.execution_receipt || null, status: "SUCCEEDED", output: { message: output.message, deliverable: Delivery.fromResult(result), ...(resumeMetadata ? { resume_task: resumeMetadata } : {}), web_search: Delivery.searchFromResult(result) }, source_fingerprint: snapshot.aggregate_fingerprint,
         context_coverage: compiled.selected.context_coverage, context_bytes: Context.bytes(compiled.context),
         calls: 1 + (result.resume_task?.calls || 0) + (result.delivery_calls || 0), refresh_usage: {}, usage: result.usage || {}, proposal_ids: proposals.map((entry) => entry.proposal_id), card_proposal_ids: preparedCards.proposals.map((entry) => entry.proposal_id) };
       await new Promise((resolve, reject) => {
@@ -207,7 +209,7 @@
       if (resumePrepared) globalThis.dispatchEvent?.(new Event("ariadne-resume-saved"));
       return { turn: completed, proposals, card_proposals: preparedCards.proposals, snapshot: fresh };
     } catch (error) {
-      await Memory.write(database, "personal_conversation_turns", { ...turn, status: "FAILED", error_code: String(error?.message || "PERSONAL_FAILED").slice(0, 100) }, { replace: true });
+      await Memory.write(database, "personal_conversation_turns", { ...turn, status: "FAILED", failure_layer: error.failure_layer || null, diagnostics: error.diagnostics || null, error_code: String(error?.message || "PERSONAL_FAILED").slice(0, 100) }, { replace: true });
       throw error;
     }
   }

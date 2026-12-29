@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const pages = fs.readFileSync(new URL("../public/v1-pages.js", import.meta.url), "utf8");
+const pages = fs.readFileSync(new URL("../public/page-navigation.js", import.meta.url), "utf8");
 const css = fs.readFileSync(new URL("../public/workspace-about.css", import.meta.url), "utf8");
 const overlay = pages.slice(pages.indexOf("function installDetailCardOverlay()"), pages.indexOf("function createCardTransitionLayer("));
 assert.match(overlay, /if \(aboutWorkspace\) prepareAboutReturn\(\)/);

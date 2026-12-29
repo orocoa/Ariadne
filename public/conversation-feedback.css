@@ -11,14 +11,17 @@
 .v1-turn-commentary { white-space: pre-wrap; }
 .v1-turn-commentary p { margin: var(--vi-space-8) 0; }
 .v1-turn-commentary-heading { font-weight: 600; }
+.v1-turn-commentary summary { display: flex; align-items: center; min-height: var(--vi-target-comfort); cursor: pointer; color: var(--vi-text-secondary); }
+.v1-turn-commentary summary:focus-visible { outline: 2px solid var(--vi-focus); outline-offset: var(--vi-space-4); }
 .v1-turn-feedback .v1-turn-preview {
   color: var(--vi-ink);
   font-size: var(--vi-text-body);
   line-height: var(--vi-leading-reading);
   white-space: pre-wrap;
   margin: var(--vi-space-12) 0;
+  animation: v1-turn-fragment-in var(--vi-motion-control) var(--vi-ease-reveal) both;
 }
 .v1-turn-fragment { animation: v1-turn-fragment-in var(--vi-motion-open) var(--vi-ease-reveal) both; }
-.v1-turn-feedback.is-active ~ .v1-conversation-status { display: none; }
+.v1-turn-feedback.is-active ~ .v1-conversation-status, .v1-turn-feedback[data-awaiting-reply="true"] ~ .v1-conversation-status { display: none; }
 @keyframes v1-turn-fragment-in { from { color: var(--vi-focus); opacity: .45; } to { color: inherit; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .v1-turn-fragment { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .v1-turn-fragment, .v1-turn-feedback .v1-turn-preview { animation: none; } }

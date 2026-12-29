@@ -1,13 +1,22 @@
 "use strict";
 
 (function attach(root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadnePersonalContext = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function create() {
+}(typeof globalThis !== "undefined" ? globalThis : this, function create(root) {
   const bytes = (value) => new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)).length;
   function errorCopy(error) {
     const code = String(error?.code || error?.message || error || "");
+    const category = String(error?.diagnostics?.category || "");
+    if (/rateLimit|usageLimit/i.test(category)) return "Codex 当前额度或请求频率受限。草稿和历史已保留，请稍后重试。";
+    if (code === "CODEX_MODEL_DISCOVERY_UNAVAILABLE") return "暂时无法读取当前 Codex 模型目录，本轮资料尚未发送。请检查 Codex 登录与连接后重试。";
+    if (code === "CODEX_MODEL_OR_EFFORT_UNAVAILABLE") return "当前 Codex 账号暂未提供所选模型或推理强度，请在模型菜单核对后重试。";
+    if (["CODEX_BUSY", "CODEX_CONVERSATION_BUSY"].includes(code)) return "当前对话仍在处理，请等待完成或停止后重试。";
+    if (code === "CODEX_TIMEOUT") return "Codex 响应超时。草稿和历史已保留，可以重试。";
+    if (code.startsWith("CODEX_")) return `本轮 Codex 调用未完成（${code}）。草稿和历史已保留，可以重试；重试会重新调用模型。`;
+    if (code === "EXECUTION_CANCELLED") return "已停止本轮。草稿与附件已保留，排队消息已暂停；已发出的模型请求可能仍消耗额度。";
+    if (code === "CONVERSATION_REFERENCE_FILE_UNAVAILABLE") return "参考原件已不在当前对话的可用范围中。请取消引用或从个人资料或职位卡片重新选择；草稿和历史仍保留。";
     if (code === "PERSONAL_SAVED_CONTEXT_LIMIT") return "已保存的更正或补充及其必要依据超过本轮处理预算。本轮未发送模型，也未截断这些内容；请缩小相关资料范围后重试。";
     if (code === "PERSONAL_CONTEXT_CHANGED") return "相关资料或已保存的更正已经变化，本次结果未保存。请基于当前资料重试。";
     if (code === "PERSONAL_SAVED_CONTEXT_INVALID") return "本轮个人更正上下文未通过校验，结果未保存。请刷新并基于当前资料重试。";
@@ -62,7 +71,7 @@
     return { contract_id: "ariadne-saved-personal-context-v1", authority: "HUMAN_CONFIRMED_PERSONAL_MEMORY",
       source_token: snapshot.aggregate_fingerprint.replace(/^sha256:/, ""), scope: sourceScoped ? "CANDIDATE_SOURCE" : "PROFILE", memories };
   }
-  function select(snapshot, query, budget = 24000) {
+  function select(snapshot, query, budget = 200000) {
     const all = records(snapshot), tokens = terms(query), seenSources = new Set();
     const complete = all.reduce((sum, entry) => sum + bytes(entry.semantic) + 1, 0) <= budget;
     // This is a bounded retrieval heuristic, not semantic understanding. The
@@ -122,11 +131,11 @@
         complete: all.length === entries.length && !truncated.size },
     };
   }
-  function boundedHistory(turns, budget = 200000, { assistantCurrent = () => true } = {}) {
+  function boundedHistory(turns, budget = 200000, { assistantCurrent = () => true, readHistory = false } = {}) {
     const Delivery = globalThis.AriadneConversationOutput || (typeof module === "object" ? require("./conversation-output.js") : null);
     // Actual Human words and valid replies remain whole: an earlier choice may
     // refer to an assistant's alternatives. Neither is confirmed personal data.
-    const eligible = turns.filter(turn => turn.human_message && ["SUCCEEDED", "FAILED"].includes(turn.status));
+    const eligible = conversationTurns(turns).filter(turn => turn.human_message && ["SUCCEEDED", "FAILED"].includes(turn.status));
     const history = eligible.map(turn => {
       const item = { human: turn.human_message, human_truncated: false, authority: "CONVERSATION_SELF_REPORT_NOT_SAVED" };
       if (turn.status === "SUCCEEDED" && turn.output?.message && assistantCurrent(turn)) Object.assign(item, {
@@ -134,8 +143,23 @@
         assistant_truncated: false, assistant_authority: "NON_AUTHORITATIVE_PRIOR_REPLY" });
       return item;
     });
-    if (history.length > 500 || bytes(history) > budget) throw new Error("CONVERSATION_HISTORY_LIMIT");
+    if (readHistory) {
+      let used = 2, first = history.length;
+      while (first > 0 && used + bytes(history[first - 1]) + 1 <= Math.min(budget, 64000)) { used += bytes(history[--first]) + 1; }
+      return history.slice(first);
+    }
+    if (bytes(history) > budget) throw new Error("CONVERSATION_HISTORY_LIMIT");
     return history;
+  }
+  function conversationTurns(turns, pending = null) {
+    const result = [];
+    for (const turn of turns) {
+      const previous = result.at(-1);
+      if (previous?.status === "FAILED" && previous.human_message === turn.human_message) result.pop();
+      result.push(turn);
+    }
+    if (pending && result.at(-1)?.status === "FAILED" && result.at(-1).human_message === pending) result.pop();
+    return result;
   }
   function catalog(snapshot, budget = 8000) {
     const all = records(snapshot), entries = []; let used = 200;
@@ -157,5 +181,77 @@
     if (part) chunks.push(part);
     return chunks;
   }
-  return Object.freeze({ bytes, errorCopy, runtimeIdentity, batches, terms, records, savedContext, limited, select, boundedHistory, catalog, splitText });
+  async function conversationData(request) {
+    const workspace = root.localStorage?.getItem("ariadne-content-workspace-v1");
+    if (!/^[a-f0-9]{32}$/.test(workspace || "")) throw Error("CONVERSATION_WORKSPACE_REQUIRED");
+    const db = await root.AriadneTruthPersistence.openDatabase();
+    try {
+      const snapshot = await root.AriadneJobCandidateContext.buildSnapshotFromDatabase(db);
+      const captured = request.context?.personal_context?.source_token || request.compiled_context?.personal_context?.source_token;
+      if (captured && captured !== snapshot.aggregate_fingerprint.replace(/^sha256:/, "")) throw Error("PERSONAL_CONTEXT_CHANGED");
+      const stores = ["conversation_messages", "job_conversation_messages", "personal_conversation_turns", "job_overview_turns"];
+      const values = await Promise.all(stores.map(name => root.AriadnePersonalMemory.getAll(db, name)));
+      const utterances = values.flatMap((entries, index) => entries.filter(entry => index >= 2 || entry.role === "USER").map(entry => ({
+        text: entry.human_message || entry.content || entry.text,
+        created_at: entry.created_at, turn_id: entry.turn_id, message_id: entry.message_id,
+      }))).filter(entry => typeof entry.text === "string" && entry.text.trim()
+        && !(snapshot.personal_history_blockers || []).some(blocker => blocker.origin?.turn_id && blocker.origin.turn_id === entry.turn_id
+          || blocker.origin?.message_id && blocker.origin.message_id === entry.message_id
+          || blocker.human_quote && entry.created_at <= blocker.invalidated_at && entry.text.includes(blocker.human_quote)))
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      const unique = new Map(utterances.map(entry => [entry.text, entry]));
+      const operation = request.runtime_snapshot.operation;
+      const turnStore = operation === "JOB_OVERVIEW_TURN" ? values[3] : operation === "PERSONAL_UNDERSTANDING_TURN" ? values[2] : [];
+      let history = conversationTurns(turnStore.filter(entry => ["SUCCEEDED", "FAILED"].includes(entry.status)
+        && !(snapshot.personal_history_blockers || []).some(blocker => blocker.origin?.turn_id && blocker.origin.turn_id === entry.turn_id
+          || blocker.human_quote && entry.created_at <= blocker.invalidated_at && entry.human_message?.includes(blocker.human_quote)))
+        .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))).map(entry => ({
+        human: entry.human_message, assistant: entry.status === "SUCCEEDED" ? entry.output?.message || null : null,
+      }));
+      if (request.conversation?.conversation_id) {
+        const byTurn = new Map();
+        for (const entry of values.slice(0, 2).flat().filter(entry => entry.conversation_id === request.conversation.conversation_id
+          && !(snapshot.personal_history_blockers || []).some(blocker => blocker.origin?.message_id && blocker.origin.message_id === entry.message_id
+            || blocker.origin?.turn_id && blocker.origin.turn_id === entry.turn_id)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+          const key = entry.turn_id || entry.message_id;
+          const turn = byTurn.get(key) || { human: "", assistant: null };
+          if (entry.role === "USER") turn.human = entry.content || entry.text || "";
+          else if (entry.role === "ASSISTANT") turn.assistant = entry.content || entry.text || null;
+          byTurn.set(key, turn);
+        }
+        history = [...byTurn.values()].filter(turn => turn.human);
+      }
+      const allSources = await root.AriadnePersonalMemory.getAll(db, "source_documents");
+      const labels = new Map(allSources.filter(source => source.contract_id === "ariadne-file-label-v1").map(source => [source.target_source_id, source.category]));
+      const selectedFile = new URLSearchParams(root.location?.search || "").get("file");
+      const jobIds = new Set();
+      if (operation === "JOB_OVERVIEW_TURN" || request.observation?.job_context_id) {
+        const [revisions, lifecycle, proposals] = await Promise.all(["job_context_revisions", "job_context_lifecycle", "context_proposals"].map(name => root.AriadnePersonalMemory.getAll(db, name)));
+        const current = request.observation;
+        for (const revision of root.AriadneJobContext.activeRevisions(revisions, lifecycle)) {
+          if (!current || revision.context_id === current.job_context_id) for (const id of revision.provenance?.source_document_ids || []) jobIds.add(id);
+        }
+        for (const proposal of proposals) {
+          if (proposal.proposal_type === "JOB_CONTEXT" && current?.job_revision_id === proposal.proposal_id) for (const id of proposal.source_document_ids || []) jobIds.add(id);
+        }
+      }
+      const files = allSources.filter(source => source.contract_id === "ariadne-source-document-v1" && source.local_reference
+        && (source.material_type === "CANDIDATE" || operation === "JOB_OVERVIEW_TURN" && source.material_type === "JOB" || jobIds.has(source.source_document_id)))
+        .map(source => ({ ...Object.fromEntries(["source_document_id", "filename", "mime_type", "content_hash", "material_type"].map(key => [key, source[key]])),
+          category: source.material_type === "JOB" ? "job" : labels.get(source.source_document_id) || source.provenance?.candidate_material_type || "other", created_at: source.created_at || null,
+          selected: source.source_document_id === selectedFile }));
+      if (selectedFile && !files.some(file => file.selected)) throw Error("CONVERSATION_REFERENCE_FILE_UNAVAILABLE");
+      const available = new Set(files.filter(file => file.material_type === "CANDIDATE").map(file => file.source_document_id));
+      const materials = records(snapshot);
+      const material_sources = Object.fromEntries(materials.map(entry => [entry.ref,
+        [...new Set(entry.source_ids || [])].filter(id => available.has(id))]));
+      return { workspace, scope: request.runtime_snapshot.execution_settings?.scope || request.runtime_snapshot.operation,
+        version: snapshot.aggregate_fingerprint,
+        materials: materials.map(entry => structuredClone(entry.semantic)), material_sources,
+        user_utterances: [...unique.values()].map(entry => ({ text: entry.text, created_at: entry.created_at || null })),
+        history, files,
+      };
+    } finally { db.close(); }
+  }
+  return Object.freeze({ bytes, errorCopy, runtimeIdentity, batches, terms, records, savedContext, limited, select, boundedHistory, conversationTurns, catalog, splitText, conversationData });
 }));

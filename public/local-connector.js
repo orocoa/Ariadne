@@ -72,7 +72,7 @@
     const check = Boolean(checkProvider);
     if (check) provider = checkProvider;
     if (url.pathname === "/api/runtime-check") provider = "deepseek";
-    if (!provider && ["/api/candidate-conversation-turn/cancel", "/api/candidate-model-operation-state/delete"].includes(url.pathname)) {
+    if (!provider && ["/api/candidate-conversation-turn/cancel", "/api/conversation-control", "/api/candidate-model-operation-state/delete"].includes(url.pathname)) {
       try { provider = JSON.parse(root.localStorage.getItem("job-radar-selected-runtime") || "null")?.provider; }
       catch (_) { /* Keep the existing connector boundary when unavailable. */ }
     }
@@ -83,7 +83,7 @@
       // Own keys go only to the selected same-origin execution service, never
       // to the local Codex connector or an unrelated URL.
       const ownKeyRoute = (apiProviders.includes(provider) && (operations[url.pathname] || url.pathname === "/api/local-source-read"))
-        || ["/api/runtime-check", "/api/candidate-conversation-turn/cancel", "/api/candidate-model-operation-state/delete"].includes(url.pathname);
+        || ["/api/runtime-check", "/api/candidate-conversation-turn/cancel", "/api/conversation-control", "/api/candidate-model-operation-state/delete"].includes(url.pathname);
       if (ownKeyRoute || check) {
         const headers = new Headers(options.headers || {});
         if (!localOrigin()) {

@@ -1,5 +1,5 @@
 "use strict";
-// Presentation over the existing recipient/settings/scope consent authority.
+// Presentation over the existing workspace/recipient consent authority.
 (function (root) {
   const doc = root.document, selection = root.AriadneRuntimeSelection;
   if (!doc || !selection || root.AriadneConversationEntry) return;
@@ -21,7 +21,7 @@
     boundary.className = "v1-entry-boundary";
     button.type = "button"; button.className = "v1-primary-button";
     gate.append(title, copy, boundary, button); pane.prepend(gate);
-    const entry = { form, pane, gate, title, copy, boundary, button, operation, enteredToken: null, locked: false, transition: null, states: new Map() };
+    const entry = { form, pane, gate, title, copy, boundary, button, operation, locked: false, transition: null, states: new Map() };
     button.addEventListener("click", () => enter(entry));
     entries.set(form.id, entry); return entry;
   }
@@ -53,7 +53,6 @@
     entry.button.disabled = true;
     try {
       selection.acceptEntryConsent(entry.operation, transition.token);
-      entry.enteredToken = transition.token;
       const style = root.getComputedStyle(entry.pane);
       const duration = name => {
         const value = style.getPropertyValue(name).trim();
@@ -88,7 +87,7 @@
       if (entry.transition !== transition) return;
       cancelTransition(entry);
       refresh();
-      if (entry.locked) entry.boundary.textContent = tr("模型设置已变化，请核对后重新确认。", "Model settings changed. Review them before accepting.");
+      if (entry.locked) entry.boundary.textContent = tr("未能保存本次确认，请重试。", "This acceptance could not be saved. Please retry.");
     }
   }
   function refresh() {
@@ -98,17 +97,13 @@
       const state = selection.entryConsent(operation);
       // Existing checkbox stays as the domain guard, not a second visible consent.
       entry.pane.querySelectorAll(".personal-consent, .job-overview-consent").forEach(label => { if (!label.hidden) label.hidden = true; });
-      // Every conversation requires acceptance for this visit and current settings.
-      // Returning to a previously accepted model must not revive an older entry.
-      if (entry.token !== state.token) entry.enteredToken = null;
-      const locked = Boolean(state.scope && state.fingerprint && (!state.accepted || entry.enteredToken !== state.token));
+      // Persistent acceptance covers all conversation scopes for this workspace
+      // and recipient; model/effort settings are checked separately at dispatch.
+      const locked = Boolean(state.scope && state.fingerprint && !state.accepted);
       if (entry.transition && (entry.transition.token !== state.token || locked)) cancelTransition(entry);
       entry.token = state.token;
       const recipient = state.runtime.provider === "codex" ? "Codex" : `${state.runtime.provider} · ${state.runtime.model}`;
-      const scope = operation === "personal_understanding" || operation === "candidate_conversation"
-        ? tr("后续问题、相关个人资料、已保存补充和对话历史", "Your subsequent questions, relevant personal records, saved notes and conversation history")
-        : operation === "job_conversation" ? tr("后续问题、当前职位、投递状态、备注、求职记录文字、相关个人资料和对话历史", "Your questions, current job, application status, notes, journal text, relevant personal records and conversation history")
-        : tr("后续问题、当前职位、相关个人资料、已保存补充和对话历史", "Your subsequent questions, current jobs, relevant personal records, saved notes and conversation history");
+      const scope = tr("后续问题、当前职位、投递状态、备注、求职记录文字、相关个人资料、已保存补充和对话历史", "Your subsequent questions, current job, application status, notes, journal text, relevant personal records, saved notes and conversation history");
       const copy = tr(`${scope}将发送至 ${recipient}，可能消耗模型额度或产生 API 费用。更新理解可能分批调用；生成或修改简历会读取完整当前个人资料、已保存补充、本对话的用户原话和完整简历草稿，并追加生成及独立事实审核调用；PDF 输出还会增加一次用途检查。`, `${scope} will be sent to ${recipient}, using model credits or incurring API charges. Understanding may require multiple calls. Resume creation or editing uses the complete active personal records, saved notes, your statements in this conversation and full resume draft, with additional generation and independent factual review calls. PDF exports also require an additional purpose check.`);
       if (entry.copy.textContent !== copy) entry.copy.textContent = copy;
       const title = tr("开始对话前", "Before starting a conversation"); if (entry.title.textContent !== title) entry.title.textContent = title;
@@ -118,7 +113,7 @@
         + tr("资料修改仍需另行确认保存，附件仍按本轮单独确认。", "Record changes require separate confirmation, as do attachments for each turn.");
       if (entry.boundary.textContent !== boundary) entry.boundary.textContent = boundary;
       const button = tr("同意并进入对话", "Accept and enter conversation"); if (entry.button.textContent !== button) entry.button.textContent = button;
-      if (!entry.transition) lock(entry, locked);
+      if (!entry.transition) { lock(entry, locked); entry.button.disabled = state.ready === false; }
       entry.pane.dataset.entryReady = "true";
     }
   }
@@ -127,7 +122,6 @@
   function resetVisit() {
     for (const entry of entries.values()) {
       cancelTransition(entry);
-      entry.enteredToken = null;
     }
     refresh();
   }

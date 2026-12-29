@@ -43,7 +43,6 @@
 .personal-proposal-actions [data-memory-reject] { color: var(--vi-muted); }
 .personal-consent { display: flex; align-items: flex-start; gap: 8px; color: #727a88; font-size: 11px; line-height: 1.65; margin-top: 15px; }
 .personal-consent input { margin-top: 3px; flex-shrink: 0; }
-.personal-memory-bridge { display: block; margin-top: 9px; border: 0; padding: 0; color: #536581; background: transparent; font: inherit; font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .personal-understanding-shell :is(button, a, textarea, input, summary):focus-visible { outline: 2px solid #627cb0; outline-offset: 4px; }
 @media (max-width: 1000px) { .personal-understanding-layout { gap: 28px; } .personal-dialogue.v1-conversation-pane { padding-left: 24px; } }
 @media (max-width: 760px) {
@@ -55,7 +54,6 @@
   .personal-card-fields .personal-card-wide { grid-column: auto; }
 }
 
-.v1-conversation-message:has(.personal-memory-bridge) { flex-direction: column; align-items: flex-start; }
 
 .personal-chat-jump { display: none; }
 .personal-evidence { overflow-wrap: anywhere; }

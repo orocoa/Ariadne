@@ -355,7 +355,7 @@
     }
     const patches = rawAction.patches.map((patch) => validatePatch(patch, itemById));
     const targets = new Set(patches.map((patch) => patch.target_item_id));
-    const noPatchAction = ["NO_CHANGE", "ASK_CLARIFICATION", "EXPLAIN"].includes(rawAction.action);
+    const noPatchAction = ["NO_CHANGE", "ASK_CLARIFICATION", "EXPLAIN", "PROPOSE_REMOVE_ITEM"].includes(rawAction.action);
     if (noPatchAction && patches.length) throw new CandidateConversationError("ACTION_CARDINALITY_INVALID");
     if (rawAction.action === "PATCH_ITEM" && (targets.size !== 1 || !patches.length)) throw new CandidateConversationError("ACTION_CARDINALITY_INVALID");
     if (rawAction.action === "PATCH_MULTIPLE_ITEMS" && (targets.size < 2 || patches.length < 2)) throw new CandidateConversationError("ACTION_CARDINALITY_INVALID");
@@ -365,6 +365,10 @@
     if (rawAction.action !== "ASK_CLARIFICATION" && !rawAction.message.trim()) throw new CandidateConversationError("ACTION_MESSAGE_SHAPE_INVALID");
 
     const focus = observation.focus;
+    if (rawAction.action === "PROPOSE_REMOVE_ITEM") {
+      if (focus.type !== "ITEM" || !itemById.has(focus.item_id)) throw new CandidateConversationError("FOCUS_VIOLATION");
+      if (!rawAction.intent_evidence) throw new CandidateConversationError("REMOVAL_INTENT_REQUIRED");
+    }
     if (focus.type === "ITEM_DRAFT" && [...targets].some((target) => target !== focus.item_id)) throw new CandidateConversationError("FOCUS_VIOLATION");
     if (focus.type === "ITEM" && [...targets].some((target) => target !== focus.item_id)) {
       if (rawAction.action !== "PATCH_MULTIPLE_ITEMS" || !multiAuthorized || !targets.has(focus.item_id)) {
@@ -510,7 +514,7 @@
       return Object.freeze({ execution: transitionExecution(execution, "STALE", { at }), application: null });
     }
     const application = await applyAction({ action, observation: execution.observation, session, current_working_model: currentWorkingModel, human_message: humanMessage, draft, compiled_context: compiledContext, created_at: at });
-    const terminal = action.action === "ASK_CLARIFICATION" ? "NEEDS_CLARIFICATION" : action.action === "NO_CHANGE" || action.action === "EXPLAIN" ? "NO_CHANGE" : "APPLIED";
+    const terminal = action.action === "ASK_CLARIFICATION" ? "NEEDS_CLARIFICATION" : ["NO_CHANGE", "EXPLAIN", "PROPOSE_REMOVE_ITEM"].includes(action.action) ? "NO_CHANGE" : "APPLIED";
     return Object.freeze({ execution: transitionExecution(execution, terminal, { at, result_action: action.action }), application });
   }
 

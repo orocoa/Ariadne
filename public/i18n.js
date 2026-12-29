@@ -12,11 +12,83 @@
     ".v1-candidate-card h3", ".v1-candidate-card .v1-card-subtitle", ".v1-candidate-card .v1-card-summary", ".v1-candidate-card li",
     ".personal-memory > p", ".personal-insight > p", ".personal-evidence", ".personal-proposal blockquote", ".personal-proposal textarea",
     "#candidate-title", "#candidate-subtitle", "#candidate-time", "#candidate-summary", "#candidate-facts", "#candidate-ownership", "#candidate-source",
-    "#job-title", "#job-company", "#job-location", "#job-summary", "#job-requirements", "#job-source",
+    "#job-title", "#job-company", "#job-location", "#job-summary", "#job-requirements:not(.evidence-list)", "#job-source",
     "#memory-list", "#memory-history"
   ].join(",");
 
   const EN = Object.freeze({
+    "预览修改": "Preview changes",
+    "修改预览": "Review changes",
+    "没有内容变化": "No changes",
+    "正在保存草稿…": "Saving draft…",
+    "草稿已保存在本机": "Draft saved on this device",
+    "已恢复未保存的编辑": "Unsaved edits restored",
+    "草稿保存失败，请保留当前页面。": "Could not save this draft. Keep this page open.",
+    "其他页面已更新草稿，本页输入仍保留。": "Another window updated this draft. Your input is still here.",
+    "草稿暂时无法读取，自动保存已暂停。": "Cannot read this draft. Autosave is paused.",
+    "原内容已更新，旧草稿未自动套用。": "The original has changed. Your older draft is available for review.",
+    "查看旧草稿": "Review older draft",
+    "放弃旧草稿": "Discard older draft",
+    "关联职位要求": "Related job requirements",
+    "差距与行动": "Gaps and actions",
+    "在对话中分析": "Analyze in chat",
+    "添加行动": "Add action",
+    "下一步": "Next step",
+    "差距类型": "Gap type",
+    "对应要求": "Requirement",
+    "保存行动": "Save action",
+    "整个职位": "Whole job",
+    "选择个人资料": "Choose a personal record",
+    "能力差距": "Skill gap",
+    "缺少证明": "Missing evidence",
+    "表达不清": "Unclear presentation",
+    "关联性不足": "Limited relevance",
+    "尚不明确": "Unknown",
+    "需要澄清": "Needs clarification",
+    "已有依据": "Supported",
+    "部分有依据": "Partly supported",
+    "尚无依据": "No supporting evidence",
+    "可能相关": "Potentially relevant",
+    "资料有更新，待核对": "Record updated. Please review.",
+    "手动关联": "Linked by you",
+    "AI 建议": "AI suggestion",
+    "手动关联 · AI 引用": "Linked by you · Cited by AI",
+    "未确认的资料": "Unconfirmed material",
+    "原件暂不可用": "Original unavailable",
+    "确认新版本": "Confirm new version",
+    "保存关联": "Save link",
+    "解除关联": "Unlink",
+    "关联资料": "Evidence",
+    "为此添加行动": "Add action for this gap",
+    "关联": "Link",
+    "前往整理个人资料": "Go to personal records",
+    "请先处理对话框中的内容。": "Finish the message in your chat box first.",
+    "请先保存或取消正在编辑的行动。": "Save or cancel your current action first.",
+    "原要求已变更": "Original requirement changed",
+    "移除": "Remove",
+    "职位或资料已更新，请重新分析。": "The job or your records have changed. Run the analysis again.",
+    "要求或资料已移除，关联失效": "The requirement or record is unavailable. This link is inactive.",
+    "关联资料读取失败，请重新打开。": "Could not read linked records. Reopen this page.",
+    "职位有更新，请重新打开。": "This job has changed. Reopen it.",
+    "清单中已有相同内容。": "This item is already on your list.",
+    "请填写不超过 2000 字的行动。": "Enter an action of up to 2,000 characters.",
+    "未保存，职位或关联资料可能已更新，请重新打开。": "Not saved. The job or linked records may have changed. Reopen this page.",
+    "请逐条对照任职要求，指出哪些经历和原件能提供依据，区分能力、证明、表达和相关性问题。列出不确定之处，并给出可执行的下一步。": "Compare each requirement with my experience and original materials. Distinguish gaps in skills, evidence, presentation and relevance. Identify uncertainties and suggest concrete next steps.",
+    "请先保存或取消正在编辑的内容，再确认这组建议。": "Save or cancel your current edits before accepting these suggestions.",
+    "个人记忆": "Personal memory",
+    "结束结果": "Outcome",
+    "已保存原件": "Original saved",
+    "用于对话": "Use in conversation",
+    "整理资料": "Organize material",
+    "整理职位": "Organize job",
+    "当前资料": "Current material",
+    "取消引用": "Remove reference",
+    "原件目录读取失败，请刷新重试。": "Could not load original files. Refresh to retry.",
+    "原件读取失败，请检查本机文件后重试。": "Could not read the original file. Check the local file and retry.",
+    "Word 原件已保存，可下载后打开。": "The original Word document is saved. Download it to open.",
+    "当前环境无法预览 PDF，可下载原件查看。": "PDF preview is unavailable here. Download the original to view it.",
+    "想聊些什么？": "Ask Anything",
+    "输入设置": "Input settings",
     "已保存的更正或补充及其必要依据超过本轮处理预算。本轮未发送模型，也未截断这些内容；请缩小相关资料范围后重试。": "Saved corrections or additions and their required evidence exceed this turn's processing budget. Nothing was sent to the model or truncated. Narrow the related material scope and retry.",
     "相关资料或已保存的更正已经变化，本次结果未保存。请基于当前资料重试。": "Related information or saved corrections have changed. This result was not saved. Retry with the current information.",
     "本轮个人更正上下文未通过校验，结果未保存。请刷新并基于当前资料重试。": "The personal correction context did not pass validation. The result was not saved. Refresh and retry with the current information.",
@@ -181,6 +253,7 @@
     "保存名称": "Save name",
     "下载原件": "Download originals",
     "用于查找和下载。已有确认职位会自动带入名称；尚未识别时，请在保存前填写。": "Used for lookup and downloads. Confirmed jobs supply a name automatically; otherwise enter one before saving.",
+    "名称会随原件一同保存；已有确认职位会自动带入。": "The name is saved with the originals; confirmed jobs supply one automatically.",
     "原件名称已保存。": "Originals name saved.",
     "请先填写并保存原件名称，再下载。": "Enter and save a name before downloading.",
     "请填写原件名称，例如：公司 · 职位，方便以后查找。": "Enter a name such as Company · Job Title to find these originals later.",
@@ -386,7 +459,7 @@
     "需要注册账号吗？": "Do I need an account?",
     "无需注册 Ariadne 账号。网页版使用你自己的 API Key；本地 Skill 使用本机 Codex，打开后直接进入工作空间。": "No Ariadne account is required. The web app uses your own API key; the local Skill uses Codex on your device and opens directly into the workspace.",
     "资料会发送给谁？": "Who receives my material?",
-    "网页资料保存在当前浏览器，Skill 资料保存在本机文件库。未连接 AI 时不调用外部模型；分析会按你的操作和传输确认，把所需资料交给对应服务商处理，并可能产生模型费用。普通讨论不会自动改写已确认的资料。": "Web data is stored in the current browser, while Skill data is stored in a local file library. No external model is called while AI is disconnected. When you request and confirm analysis, the required material is sent to the relevant provider and may incur model charges. Ordinary conversation never rewrites confirmed information automatically.",
+    "网页资料保存在当前浏览器，Skill 资料保存在本机工作区。未连接 AI 时不调用外部模型；分析会按你的操作和传输确认，把所需资料交给对应服务商处理，并可能产生模型费用。普通讨论不会自动改写已确认的资料。": "Web data is stored in the current browser, while Skill data is stored in a local workspace. No external model is called while AI is disconnected. When you request and confirm analysis, the required material is sent to the relevant provider and may incur model charges. Ordinary conversation never rewrites confirmed information automatically.",
     "它会替我选择工作或自动投递吗？": "Will it choose a job or apply for me?",
     "Ariadne 帮你理解资料、解释差异并讨论下一步。当前没有自动投递功能；目标职位、材料取舍和是否保存修改都由你决定。": "Ariadne helps you understand material, explain differences, and discuss next steps. It does not apply for jobs automatically. You choose target roles, what to include, and whether to save changes.",
     "换一个浏览器，资料会跟着过去吗？": "Does my data follow me to another browser?",
@@ -769,6 +842,10 @@
     ,"无法读取这个本地文件。": "This local file could not be read."
     ,"每个文件最大支持 30 MB；请压缩后重试。": "Each file can be up to 30 MB. Compress it and try again."
     ,"每个文件最大支持 30 MB。": "Each file can be up to 30 MB."
+    ,"正在接收拖入的文件…": "Receiving dropped files…"
+    ,"未能接收拖入的文件。请先在来源应用中下载原图，或保存到本机后重新选择。": "The dropped files could not be received. Download the originals in the source app, or save them locally and select them again."
+    ,"部分拖入文件未能接收；已接收的文件会保留。": "Some dropped files could not be received. Successfully received files are kept."
+    ,"未能读取文件内容。请先将文件保存到本机，再重新选择。": "The file could not be read. Save it locally and select it again."
     ,"保存的来源组无效；操作已停止。": "The saved source group is invalid. The action was stopped."
     ,"原始文件的本地引用不存在；操作已停止。": "The local reference to the source file is missing. The action was stopped."
     ,"原始文件的本地引用无效；操作已停止。": "The local reference to the source file is invalid. The action was stopped."
@@ -908,6 +985,9 @@
   });
 
   const RULES = Object.freeze([
+    [/^(\d+) 张职位卡片$/u, (_, count) => `${count} job ${count === "1" ? "card" : "cards"}`],
+    [/^查看原件 (.*)$/u, (_, name) => `View original ${name}`],
+    [/^参考原件：(.*)$/u, (_, name) => `Original reference: ${name}`],
     [/^对话会将当前个人资料、已保存补充、职位与相关历史发送至 (.+)；可能消耗额度。会尝试读取本轮消息中的公开链接，并将网页内容交给模型；不自动保存为个人事实。$/, (_, target) => `Your profile, saved notes, jobs and relevant history will be sent to ${target}; usage may incur charges. Public links in this message will be read when possible and shared with the model, without being saved as personal facts.`],
     [/^已读取当前页文字（节选），不含整站或图片$/, "Read an excerpt of this page's text; not the entire site or images"],
     [/^已读取当前页文字，不含整站或图片$/, "Read this page's text; not the entire site or images"],
@@ -960,7 +1040,8 @@
     ,[/^已保存 (\d+) 份原件，未识别或分析。接入 AI 后可从上方选择原件继续。$/u, (_, count) => `Saved ${count} source files without recognition or analysis. After connecting AI, choose a saved source above to continue.`]
     ,[/^已保存 (\d+) 份原件；当前选择已变化，新材料还需保存。$/u, (_, count) => `Saved ${count} source files. The current selection changed, and new material still needs to be saved.`]
     ,[/^已生成 (\d+) 张候选卡片$/u, (_, count) => `Generated ${count} candidate cards`]
-    ,[/^已选择 (\d+) 份原件。$/u, (_, count) => `Selected ${count} source files.`]
+    ,[/^已选择 (\d+) 份原件。(?:\s+(.*))?$/su, (_, count, tail) => `Selected ${count} source files.${tail ? ` ${translate(tail)}` : ""}`]
+    ,[/^(\d+) 个文件未能导入。(.*)$/su, (_, count, reason) => `${count} files could not be imported. ${translate(reason.trim())}`]
     ,[/^(\d+) 个完全相同的文件已合并处理。$/u, (_, count) => `${count} identical files were merged for processing.`]
     ,[/^(\d+) 个来源已导入，不会重复生成。$/u, (_, count) => `${count} sources were already imported and will not be generated again.`]
     ,[/^(\d+) 个来源将恢复现有待审核草稿。$/u, (_, count) => `${count} sources will restore existing drafts awaiting review.`]

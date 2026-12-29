@@ -163,7 +163,7 @@
     }
     if (message.contract_id !== MESSAGE_CONTRACT || !MESSAGE_ROLES.includes(message.role)) throw new CandidateConversationPersistenceError("MESSAGE_CONTRACT_INVALID");
     ["message_id", "conversation_id", "turn_id"].forEach((key) => requiredString(message[key], "MESSAGE_IDENTITY_INVALID", 256));
-    requiredString(message.text, "MESSAGE_TEXT_INVALID", 8000);
+    requiredString(message.text, "MESSAGE_TEXT_INVALID", message.role === "USER" ? 64000 : 8000);
     iso(message.created_at, "MESSAGE_TIMESTAMP_INVALID");
     const assistantFields = ["provider", "model", "runtime_snapshot_id", "candidate_action_id"];
     if (message.role === "USER" && assistantFields.some((key) => message[key] !== null)) throw new CandidateConversationPersistenceError("USER_MESSAGE_METADATA_FORBIDDEN");
@@ -326,6 +326,17 @@
     });
   }
 
+  function persistSteeringMessage(database, rawMessage) {
+    const message = validateMessage(rawMessage);
+    if (message.role !== "USER") throw new CandidateConversationPersistenceError("STEERING_ROLE_INVALID");
+    return new Promise((resolve, reject) => {
+      const tx = database.transaction(STORE_NAMES.messages, "readwrite");
+      tx.objectStore(STORE_NAMES.messages).add(clone(message));
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new CandidateConversationPersistenceError("STEERING_WRITE_FAILED"));
+    });
+  }
+
   function persistUserTurn(database, { session: rawSession, user_message: rawMessage, turn: rawTurn }) {
     const session = validateSession(rawSession);
     const message = validateMessage(rawMessage);
@@ -463,9 +474,25 @@
     });
   }
 
+  function validateRestored(output, id) {
+    if (!output.session) throw new CandidateConversationPersistenceError("SESSION_NOT_PERSISTED");
+    output.session = validateSession(output.session);
+    output.messages = output.messages.filter((entry) => entry?.contract_id === MESSAGE_CONTRACT && entry.conversation_id === id).map(validateMessage).sort(compareCreated);
+    output.turns = output.turns.filter((entry) => entry?.contract_id === TURN_CONTRACT && entry.conversation_id === id).map(validateTurn).sort(compareCreated);
+    output.actions = output.actions.filter((entry) => entry?.contract_id === ACTION_RECORD_CONTRACT && entry.conversation_id === id).map(validateActionRecord).sort(compareCreated);
+    return Object.freeze(clone(output));
+  }
+
   function restoreConversation(database, conversationId) {
     const id = requiredString(conversationId, "CONVERSATION_ID_INVALID", 256);
     const names = [STORE_NAMES.sessions, STORE_NAMES.messages, STORE_NAMES.turns, STORE_NAMES.actions];
+    if (database.readScope) return database.readScope({
+      [STORE_NAMES.sessions]: { keys: [id] },
+      [STORE_NAMES.messages]: { where: { conversation_id: id } },
+      [STORE_NAMES.turns]: { where: { conversation_id: id } },
+      [STORE_NAMES.actions]: { where: { conversation_id: id } },
+    }).then(stores => validateRestored({ session: stores[STORE_NAMES.sessions][0] || null,
+      messages: stores[STORE_NAMES.messages], turns: stores[STORE_NAMES.turns], actions: stores[STORE_NAMES.actions] }, id));
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(names, "readonly");
       const output = { session: null, messages: [], turns: [], actions: [] };
@@ -474,12 +501,7 @@
         pending -= 1;
         if (pending) return;
         try {
-          if (!output.session) throw new CandidateConversationPersistenceError("SESSION_NOT_PERSISTED");
-          output.session = validateSession(output.session);
-          output.messages = output.messages.filter((entry) => entry?.contract_id === MESSAGE_CONTRACT && entry.conversation_id === id).map(validateMessage).sort(compareCreated);
-          output.turns = output.turns.filter((entry) => entry?.contract_id === TURN_CONTRACT && entry.conversation_id === id).map(validateTurn).sort(compareCreated);
-          output.actions = output.actions.filter((entry) => entry?.contract_id === ACTION_RECORD_CONTRACT && entry.conversation_id === id).map(validateActionRecord).sort(compareCreated);
-          resolve(Object.freeze(clone(output)));
+          resolve(validateRestored(output, id));
         } catch (error) { reject(error); }
       };
       const sessionRequest = transaction.objectStore(STORE_NAMES.sessions).get(id);
@@ -500,7 +522,7 @@
   return Object.freeze({
     SESSION_CONTRACT, MESSAGE_CONTRACT, TURN_CONTRACT, ACTION_RECORD_CONTRACT, STORE_NAMES, MESSAGE_ROLES, ACTIVE_STATES,
     CandidateConversationPersistenceError, createSession, validateSession, createUserMessage, createAssistantMessage, validateMessage,
-    turnRecord, validateTurn, modelResponseHash, createActionRecord, validateActionRecord, ensureSession, persistUserTurn,
+    turnRecord, validateTurn, modelResponseHash, createActionRecord, validateActionRecord, ensureSession, persistUserTurn, persistSteeringMessage,
     persistFailedTurn, persistSuccessfulTurn, restoreConversation,
   });
 }));

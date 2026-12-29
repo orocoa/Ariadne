@@ -23,7 +23,16 @@ def runtime_files(root=ROOT):
                   or name.startswith("public/") and not name.startswith("public/downloads/")}
     selected.update({'public/product-shell.js', 'public/skill-guide.js', 'public/product-config.js', 'public/product-transport.js', 'src/product_application.py'})
     selected.update({'src/local_attachment_delivery.py', 'src/runtime_cancellation.py'})
-    selected.add('src/codex_verification.py')
+    selected.add('src/codex_conversations.py')
+    selected.update({'public/detail-edit.js', 'public/detail-work.css', 'public/job-evidence-domain.js', 'public/job-evidence-ui.js'})
+    selected.update({'src/codex_verification.py', 'src/conversation_control.py', 'public/conversation-control.js', 'public/composer-draft-store.js'})
+    selected.update({'public/vi/icons/activity-done.svg', 'public/vi/icons/activity-error.svg'})
+    selected.update({'public/page-navigation.js', 'public/workspace.js'})
+    selected.update({'public/candidate-state-domain.js', 'public/candidate-card-repository.js', 'public/current-records-repository.js',
+                     'public/card-edit-domain.js', 'public/page-services.js', 'public/candidate-pages.js', 'public/job-pages.js',
+                     'src/model_http.py', 'src/conversation_http.py', 'src/workspace_http.py'})
+    selected.update({'public/files.html', 'public/file-library-domain.js', 'public/file-library.js', 'public/file-library.css',
+                     'public/partition-navigation.js', 'public/partition-navigation.css'})
     selected.update({"public/skill-download.js", "public/skill-install.js", "public/install.html", "scripts/desktop_macos.swift", "scripts/local_package.py",
                      "assets/desktop-icon/compiled/Ariadne.icns", "assets/desktop-icon/compiled/Assets.car"})
     return sorted(selected)

@@ -75,6 +75,33 @@ invalid = copy.deepcopy(request); invalid["context"]["oversized"] = "中" * 2560
 expect("PERSONAL_CONTEXT_LIMIT", lambda: execute(invalid, credential, provider)); assert counts == baseline
 invalid = copy.deepcopy(request); invalid["context"]["source_document_id"] = "private-source"
 expect("PERSONAL_RUNTIME_OR_CONTEXT_INVALID", lambda: execute(invalid, credential, provider)); assert counts == baseline
+# A Human-supplied path is valid on the first turn and must remain verbatim in
+# later discussion history. It does not grant access to that local resource.
+with_history = copy.deepcopy(request)
+prior_human = "资料在 /Users/example/portfolio/README.md；indexeddb://example 是我输入的文字。"
+with_history["context"]["history"] = [{"human": prior_human, "human_truncated": False,
+    "authority": "CONVERSATION_SELF_REPORT_NOT_SAVED"}]
+history_before = copy.deepcopy(with_history)
+validate_request(with_history)
+history_payload = build_payload(with_history)
+assert prior_human in json.dumps(history_payload, ensure_ascii=False)
+assert with_history == history_before
+for field, value in [("source_document_id", "private-source"),
+                     ("assistant", "Internal path: /Users/example/private/runtime"),
+                     ("human", {"text": prior_human}),
+                     ("authority", "HUMAN_CONFIRMED_PERSONAL_MEMORY")]:
+    invalid = copy.deepcopy(with_history)
+    invalid["context"]["history"][0][field] = value
+    try:
+        execute(invalid, credential, provider)
+    except PersonalUnderstandingError as error:
+        assert error.code in {"PERSONAL_CONTEXT_INVALID", "PERSONAL_TEXT_INVALID", "PERSONAL_RUNTIME_OR_CONTEXT_INVALID"}
+    else:
+        raise AssertionError("history metadata escaped validation")
+    assert counts == baseline
+invalid = copy.deepcopy(with_history)
+invalid["context"]["candidate"]["unexpected"] = "/Users/example/private/runtime"
+expect("PERSONAL_RUNTIME_OR_CONTEXT_INVALID", lambda: execute(invalid, credential, provider)); assert counts == baseline
 invalid_output = copy.deepcopy(output); invalid_output["proposals"][0]["human_quote"] = "这是模型编造的经历。"
 expect("PERSONAL_QUOTE_INVALID", lambda: validate_output(invalid_output, request))
 invalid_output = copy.deepcopy(output); invalid_output["proposals"][0]["related_refs"] = ["other-user-evidence"]
@@ -87,6 +114,9 @@ card = {"operation": "CREATE", "target_candidate_ref": None, "item_type": "PROJE
         "source_quotes": ["我更喜欢远程协作。"], "related_refs": []}
 card_output = {"message": "已生成待审阅资料卡。", "proposals": [], "card_proposals": [card]}
 validate_output(card_output, request)
+historical_card = copy.deepcopy(card_output)
+historical_card["card_proposals"][0]["source_quotes"] = [prior_human]
+validate_output(historical_card, with_history)
 invalid_card = copy.deepcopy(card_output); invalid_card["card_proposals"][0]["source_quotes"] = ["并不存在的用户原话"]
 expect("PERSONAL_CARD_QUOTE_INVALID", lambda: validate_output(invalid_card, request))
 

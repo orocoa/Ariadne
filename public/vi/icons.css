@@ -17,3 +17,13 @@
 .vi-icon[data-icon="loader"] { --vi-icon-image: url("/vi/icons/loader.svg"); }
 .vi-icon[data-icon="sliders"] { --vi-icon-image: url("/vi/icons/sliders.svg"); }
 .vi-icon[data-icon="menu"] { --vi-icon-image: url("/vi/icons/menu.svg"); }
+.vi-icon[data-icon="activity-thinking"] { --vi-icon-image: url("/vi/icons/activity-thinking.svg"); }
+.vi-icon[data-icon="activity-researching"] { --vi-icon-image: url("/vi/icons/activity-researching.svg"); }
+.vi-icon[data-icon="activity-analyzing"] { --vi-icon-image: url("/vi/icons/activity-analyzing.svg"); }
+.vi-icon[data-icon="activity-writing"] { --vi-icon-image: url("/vi/icons/activity-writing.svg"); }
+.vi-icon[data-icon="globe"] { --vi-icon-image: url("/vi/icons/globe.svg"); }
+.vi-icon[data-icon="brain"] { --vi-icon-image: url("/vi/icons/brain.svg"); }
+.vi-icon[data-icon="lightbulb"] { --vi-icon-image: url("/vi/icons/lightbulb.svg"); }
+.vi-icon[data-icon="send-plane"] { --vi-icon-image: url("/vi/icons/send-plane.svg"); }
+.vi-icon[data-icon="activity-done"] { --vi-icon-image: url("/vi/icons/activity-done.svg"); }
+.vi-icon[data-icon="activity-error"] { --vi-icon-image: url("/vi/icons/activity-error.svg"); }

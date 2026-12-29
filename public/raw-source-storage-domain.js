@@ -60,6 +60,7 @@
     let bytes;
     try { bytes = await blob.arrayBuffer(); }
     catch (_error) { throw new RawSourceStorageError("raw_source_payload_read_failed"); }
+    if (bytes.byteLength !== blob.size) throw new RawSourceStorageError("raw_source_integrity_mismatch");
     const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
     return `sha256:${[...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
   }
@@ -344,12 +345,25 @@
     return record?.contract_id === ARCHIVE_CONTRACT && Array.isArray(record.source_document_ids) && record.source_document_ids.includes(sourceId);
   }
 
-  function archiveOptions(records, materialType, revisions = []) {
+  function archiveSelection(options, requested) {
+    if (!requested) return null;
+    const exact = options.find(option => option.id === requested);
+    if (exact) return exact;
+    const matches = options.filter(option => option.source_ids.includes(requested));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function archiveOptions(records, materialType, revisions = [], requested = null) {
     const sources = records.filter(record => record.contract_id === "ariadne-source-document-v1" && record.material_type === materialType && record.local_reference);
     const byId = new Map(sources.map(source => [source.source_document_id, source]));
     const archives = records.filter(record => record.contract_id === ARCHIVE_CONTRACT && record.material_type === materialType
       && Array.isArray(record.source_document_ids) && record.source_document_ids.length && record.source_document_ids.every(id => byId.has(id)));
     const groupedIds = new Set(archives.flatMap(archive => archive.source_document_ids));
+    // Card URLs may reference an original, while the picker normally lists
+    // bundles. A shared file alone cannot authorize choosing a specific bundle.
+    if (requested && archives.filter(archive => archive.source_document_ids.includes(requested)).length > 1) {
+      groupedIds.delete(requested);
+    }
     const options = [...archives.map(archive => ({ id: archive.source_document_id, ids: archive.source_document_ids,
       display_name: archive.display_name || "", created_at: archive.created_at })),
       ...sources.filter(source => !groupedIds.has(source.source_document_id)).map(source => ({ id: source.source_document_id,
@@ -359,7 +373,7 @@
       const name = option.display_name || (materialType === "JOB" ? jobArchiveName(option.ids, revisions) : "");
       const filenames = option.ids.map(id => byId.get(id).filename).join("、");
       const date = option.created_at ? new Date(option.created_at).toLocaleString("zh-CN", { hour12: false }) : "";
-      return { id: option.id, display_name: name, created_at: option.created_at,
+      return { id: option.id, source_ids: [...option.ids], display_name: name, created_at: option.created_at,
         label: materialType === "JOB" ? `${name || "未命名职位"} · ${option.ids.length} 份 · ${date} · #${index + 1}` : filenames };
     });
   }
@@ -382,6 +396,6 @@
     resolveRawSource,
     persistDurableSource,
     ARCHIVE_CONTRACT, persistArchive, resolveArchive, archiveOptions, isArchiveRecordFor,
-    archiveName, renameArchive, jobArchiveName, archiveDownloadName,
+    archiveName, renameArchive, jobArchiveName, archiveDownloadName, archiveSelection,
   });
 }));

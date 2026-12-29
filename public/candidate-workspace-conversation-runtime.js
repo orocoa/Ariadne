@@ -164,7 +164,13 @@
   }
 
   function validateRuntimeResult(value, execution, session, snapshot) {
-    const result = exactKeys(value, [...RESULT_KEYS, ...(Object.hasOwn(value || {}, "delivery_calls") ? ["delivery_calls"] : []), ...(Object.hasOwn(value || {}, "web_search") ? ["web_search"] : []), ...(Object.hasOwn(value || {}, "resume_task") ? ["resume_task", "delivery_version", ...(Object.hasOwn(value || {}, "deliverable") ? ["deliverable"] : [])] : Object.hasOwn(value || {}, "deliverable") ? ["deliverable", "delivery_version"] : [])], "RUNTIME_RESULT_SHAPE_INVALID");
+    const metadata = ["execution_receipt", "material_reads"].filter(key => Object.hasOwn(value || {}, key));
+    const result = exactKeys(value, [...RESULT_KEYS, ...metadata, ...(Object.hasOwn(value || {}, "delivery_calls") ? ["delivery_calls"] : []), ...(Object.hasOwn(value || {}, "web_search") ? ["web_search"] : []), ...(Object.hasOwn(value || {}, "resume_task") ? ["resume_task", "delivery_version", ...(Object.hasOwn(value || {}, "deliverable") ? ["deliverable"] : [])] : Object.hasOwn(value || {}, "deliverable") ? ["deliverable", "delivery_version"] : [])], "RUNTIME_RESULT_SHAPE_INVALID");
+    if (Object.hasOwn(result, "execution_receipt")) {
+      const receipt = exactKeys(result.execution_receipt, ["model", "reasoning_effort", "session_resumed"], "RUNTIME_RESULT_SHAPE_INVALID");
+      if (snapshot.provider !== "codex" || receipt.model !== snapshot.model || receipt.reasoning_effort !== snapshot.execution_settings?.effective_settings?.reasoning_effort || typeof receipt.session_resumed !== "boolean") throw new CandidateWorkspaceConversationError("RUNTIME_RESULT_IDENTITY_INVALID");
+    }
+    if (Object.hasOwn(result, "material_reads") && (!Array.isArray(result.material_reads) || result.material_reads.some(ref => typeof ref !== "string" || !ref.trim()))) throw new CandidateWorkspaceConversationError("RUNTIME_RESULT_SHAPE_INVALID");
     Delivery.fromResult(result);
     Delivery.searchFromResult(result);
     if (result.contract_id !== RESULT_CONTRACT || result.execution_id !== execution.execution_id
@@ -336,7 +342,7 @@
     on_user_persisted: onUserPersisted = null,
   }) {
     if (!database || typeof callRuntime !== "function") throw new CandidateWorkspaceConversationError("CONVERSATION_EXECUTION_DEPENDENCY_MISSING");
-    const humanMessage = requiredText(rawHumanMessage, "HUMAN_MESSAGE_INVALID", Conversation.LIMITS.human_message);
+    let humanMessage = requiredText(rawHumanMessage, "HUMAN_MESSAGE_INVALID", Conversation.LIMITS.human_message);
     const session = Persistence.validateSession(rawSession);
     const sourceDocumentId = session.source_document_id;
     const initialWorkingModel = await latestWorkingModel(database, sourceDocumentId);
@@ -394,8 +400,9 @@
         current_user_message: userMessage,
         personal_context: personalContext,
         personal_history_blockers: personalSnapshot.personal_history_blockers,
+        read_history: snapshot.provider === "codex",
       });
-      const request = createRuntimeRequest({
+      let request = createRuntimeRequest({
         session,
         human_message: humanMessage,
         observation,
@@ -404,7 +411,15 @@
         runtime_snapshot: snapshot,
         execution,
       });
+      globalThis.AriadneConversationTurnTransport?.watchSteering(request, async (human, item) => {
+        humanMessage = human;
+        await Persistence.persistSteeringMessage(database, Persistence.createUserMessage({
+          message_id: `steer-${item.id}`, conversation_id: session.conversation_id,
+          turn_id: executionId, text: item.text, created_at: nowIso(now),
+        }));
+      });
       const rawResult = await callRuntime(request);
+      request = globalThis.AriadneConversationTurnTransport?.effectiveRequest(request) || request;
       execution = Conversation.transitionExecution(execution, "RECEIVED", { at: nowIso(now) });
       execution = Conversation.transitionExecution(execution, "VALIDATING", { at: nowIso(now) });
       validatingExecution = execution;

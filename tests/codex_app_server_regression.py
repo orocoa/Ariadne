@@ -1,12 +1,16 @@
 """App Server public-event and isolation contracts; no network/model calls."""
 import io
 import json
+import tempfile
 from pathlib import Path
 import sys
 import unittest
+from collections import deque
+from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.codex_app_server import PublicEvents, check_policy, Channel, overrides
+from src.codex_app_server import PublicEvents, check_policy, Channel, overrides, execute
+from src import codex_runtime
 from src.codex_account import environment, directory
 from src.conversation_events import SINK
 from src.codex_runtime import DISABLED_FEATURES, CODEX_MODEL
@@ -50,6 +54,15 @@ class AppServerTests(unittest.TestCase):
             with self.assertRaises(ValueError): PublicEvents('t', 'r', False, 12).accept(bad)
         with self.assertRaises(ValueError): PublicEvents('t', 'r', False, 12).result_events()
 
+    def test_native_compaction_is_lifecycle_not_an_unexpected_tool(self):
+        seen = []; token = SINK.set(seen.append)
+        try:
+            events = PublicEvents('t', 'r', False, 12)
+            for phase in ('started', 'completed'):
+                events.accept(event('item/' + phase, item={'id':'compact', 'type':'contextCompaction'}))
+            self.assertEqual([item['activity'] for item in seen], ['compacting', 'compacting'])
+        finally: SINK.reset(token)
+
     def test_search_only_authorized_and_bounded(self):
         p = PublicEvents('t', 'r', True, 1)
         p.accept(event('item/started', item={'id': 's', 'type': 'webSearch', 'action': {'type': 'openPage', 'url': 'https://python.org'}}))
@@ -88,8 +101,50 @@ class AppServerTests(unittest.TestCase):
     def test_server_permission_request_is_denied(self):
         class Process: stdin = io.BytesIO()
         p = Process(); c = Channel(p, 10)
-        c.buffer = b'{"id":4,"method":"item/commandExecution/requestApproval"}\n'
+        c.buffer.extend(b'{"id":4,"method":"item/commandExecution/requestApproval"}\n')
         with self.assertRaisesRegex(ValueError, 'UNEXPECTED_TOOL'): c.read()
         self.assertIn(b'error', p.stdin.getvalue())
+
+    def test_execution_uses_canonical_owned_directory_before_starting_server(self):
+        class ProbeComplete(Exception):
+            pass
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "nested").mkdir()
+            alias = root / "nested" / ".."
+            with patch("src.codex_app_server.subprocess.Popen", side_effect=ProbeComplete) as start:
+                with self.assertRaises(ProbeComplete):
+                    execute(alias, "synthetic", [], None, {"model": CODEX_MODEL, "reasoning_effort": "max"}, 10, codex_runtime)
+            self.assertEqual(start.call_args.kwargs["cwd"], root.resolve())
+            self.assertTrue((root / "engine-instructions.txt").is_file())
+
+    def test_visual_tool_frame_and_long_traffic_do_not_exhaust_an_output_budget(self):
+        # A legal image-bearing tool notification can be larger than the old
+        # entire-turn 8 MB cap. Also exercise split frames and multiple frames.
+        frame = json.dumps({'method':'item/completed','params':{'image':'A' * 8_100_000}}).encode() + b'\n'
+        second = b'{"method":"turn/completed","params":{}}\n'
+        chunks = deque((frame + second)[offset:offset + 65536] for offset in range(0, len(frame + second), 65536))
+        process = SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 0))
+        channel = Channel(process, 10)
+        with patch('src.codex_app_server.select.select', return_value=([process.stdout], [], [])), patch('src.codex_app_server.os.read', side_effect=lambda *_: chunks.popleft()):
+            self.assertEqual(len(channel.read_event()['params']['image']), 8_100_000)
+            self.assertEqual(channel.read_event()['method'], 'turn/completed')
+        self.assertGreater(channel.size, 8_000_000)
+        self.assertEqual(channel.buffer, bytearray())
+
+        channel = Channel(process, 10, maximum=50)
+        channel.buffer.extend(b'{"data":"' + b'x' * 20 + b'"}\n' + b'{"data":"' + b'y' * 20 + b'"}\n')
+        self.assertEqual(channel.read_event()['data'], 'x' * 20)
+        self.assertEqual(channel.read_event()['data'], 'y' * 20)
+
+    def test_protocol_frame_limit_is_explicit_and_does_not_relax_visible_text_limits(self):
+        channel = Channel(None, 10, maximum=50)
+        for data in (b'x' * 51, b'x' * 51 + b'\n'):
+            channel.buffer = bytearray(data)
+            with self.assertRaisesRegex(ValueError, 'CODEX_PROTOCOL_FRAME_LIMIT'): channel.read_event()
+        events = PublicEvents('t', 'r', False, 12)
+        events.accept(event('item/started', item={'id':'answer','type':'agentMessage'}))
+        with self.assertRaisesRegex(ValueError, 'CODEX_OUTPUT_LIMIT'):
+            events.accept(event('item/agentMessage/delta', itemId='answer', delta='x' * 160001))
 
 if __name__ == '__main__': unittest.main()

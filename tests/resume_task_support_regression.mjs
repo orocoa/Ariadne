@@ -68,11 +68,11 @@ for route in ${JSON.stringify(routes)}:
 print(json.dumps(result))`], { cwd: root, env: { ...process.env, PYTHONPATH: root }, encoding: 'utf8', maxBuffer: 2000000 });
   assert.equal(response.status, 0, response.stderr || response.stdout);
   const dynamic = JSON.parse(response.stdout);
-  const files = ['/truth-persistence-domain.js', '/personal-memory-domain.js', '/personal-context-domain.js',
+  const files = ['/current-records-repository.js', '/candidate-state-domain.js', '/truth-persistence-domain.js', '/personal-memory-domain.js', '/personal-context-domain.js',
     '/job-candidate-context-domain.js', '/resume-task-domain.js', '/resume-task-support.js'];
   const sources = new Map([...Object.entries(dynamic), ...files.map(path => [path, readFileSync(resolve(root, 'public', path.slice(1)), 'utf8')])]);
   const browser = () => {
-    const context = vm.createContext({ crypto: globalThis.crypto, structuredClone, TextEncoder, Blob });
+    const context = vm.createContext({ crypto: globalThis.crypto, structuredClone, TextEncoder, Blob, AriadneWorkspaceStorageContract: require('../data/workspace_storage_v1.json') });
     vm.runInContext('globalThis.window=globalThis;', context);
     assert.equal(vm.runInContext('typeof module+":"+typeof require+":"+typeof exports', context), 'undefined:undefined:undefined');
     return context;

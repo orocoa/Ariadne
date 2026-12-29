@@ -1,4 +1,8 @@
-"""Codex discovery describes availability; reviewed visual checks grant eligibility."""
+"""Use Codex's model catalog for image inputs and supported reasoning efforts.
+
+Historical visual-check records remain on disk, but are not a runtime gate.
+PDFs use the shared complete-page image delivery adapter.
+"""
 import copy
 import hashlib
 import json
@@ -41,30 +45,54 @@ def discovery_identity():
 
 
 def qualification_records():
-    if not _identity: return QUALIFICATIONS['models']
-    from src.codex_verification import service
-    return {**QUALIFICATIONS['models'], **service().records()}
+    # Retain legacy descriptors for offline contracts and historical labels.
+    # Once discovered, the actual account catalog is authoritative, including
+    # removals and explicitly text-only models. Execution always discovers first.
+    if _cache is None: return copy.deepcopy(QUALIFICATIONS['models'])
+    records = {}
+    for row in _cache:
+        record = catalog_record(row)
+        if record: records[row['model']] = record
+    return records
+
+
+def catalog_record(row):
+    if not {'text', 'image'} <= set(row['input_modalities']) or not row['efforts']: return None
+    model = row['model']
+    legacy = QUALIFICATIONS['models'].get(model, {})
+    default = ('medium' if model == 'gpt-5.6-sol' else legacy['default_effort']) if legacy else row['default_effort']
+    if default not in row['efforts']: default = row['efforts'][0]
+    return {'status': 'AVAILABLE', 'adapter': 'codex-bounded-app-server-v1',
+            'display_name': row['display_name'], 'default_effort': default, 'efforts': row['efforts'],
+            'check_version': 'codex-app-server-model-list-v1',
+            # Keep existing built-in identities; new identities do not depend
+            # on account, CLI bytes or unrelated adapter source changes.
+            'descriptor_revision': legacy.get('descriptor_revision') or (
+                'codex-sol-20260910' if model == 'gpt-5.6-sol' else
+                'codex-models-20260928-' + model if legacy else 'codex-model-list-v1-' + model)}
 
 
 def qualified(model):
     value = qualification_records().get(model, {})
-    return value.get('status') == 'VERIFIED' and value.get('adapter') == 'codex-bounded-app-server-v1'
+    return value.get('status') in {'AVAILABLE', 'VERIFIED'} and value.get('adapter') == 'codex-bounded-app-server-v1'
 
 
 def settings_entries():
-    entries = []
-    for model, record in qualification_records().items():
-        if record.get('status') != 'VERIFIED' or record.get('adapter') != 'codex-bounded-app-server-v1': continue
-        legacy = model == 'gpt-5.6-sol'
-        entries.append({'provider': 'codex', 'model': model, 'protocol': 'CODEX_APP_SERVER',
+    return [_settings_entry(model, record) for model, record in qualification_records().items()]
+
+
+def _settings_entry(model, record):
+    legacy = model == 'gpt-5.6-sol'
+    options = [{'value': effort, 'label': EFFORT_LABELS[effort]} for effort in record['efforts'] if effort in EFFORT_LABELS]
+    default = 'medium' if legacy and record['status'] == 'VERIFIED' else record['default_effort']
+    if default not in [x['value'] for x in options]: default = options[0]['value']
+    return {'provider': 'codex', 'model': model, 'protocol': 'CODEX_APP_SERVER',
             'short_label': record['display_name'], 'compact_label': record['display_name'],
             'connection_id': 'local-codex-v1',
             'descriptor_revision': record.get('descriptor_revision') or ('codex-sol-20260910' if legacy else 'codex-models-20260928-' + model),
             'settings_schema_version': 'codex-effort-v1', 'qualification': record.get('check_version', QUALIFICATIONS['check_version']),
             'parameters': {'reasoning_effort': {'label': '推理强度',
-                'default': 'medium' if legacy else record['default_effort'],
-                'options': [{'value': effort, 'label': EFFORT_LABELS[effort]} for effort in record['efforts'] if effort in EFFORT_LABELS]}}})
-    return entries
+                'default': default, 'options': options}}}
 
 
 def normalize_listing(rows):
@@ -74,10 +102,12 @@ def normalize_listing(rows):
         model = row.get('model')
         if not isinstance(model, str) or not model or len(model) > 120 or model in seen or row.get('hidden'): continue
         efforts = [item.get('reasoningEffort') for item in row.get('supportedReasoningEfforts', []) if isinstance(item, dict)]
-        if not efforts or not isinstance(row.get('inputModalities'), list): continue
+        # App Server's documented compatibility default for older catalogs.
+        modalities = row.get('inputModalities', ['text', 'image'])
+        if not efforts or not isinstance(modalities, list) or any(not isinstance(x, str) for x in modalities): continue
         result.append({'model': model, 'display_name': str(row.get('displayName') or model)[:120],
-            'efforts': list(dict.fromkeys(e for e in efforts if e in EFFORT_LABELS)),
-            'default_effort': row.get('defaultReasoningEffort'), 'input_modalities': row['inputModalities'],
+            'efforts': list(dict.fromkeys(e for e in efforts if isinstance(e, str) and e in EFFORT_LABELS)),
+            'default_effort': row.get('defaultReasoningEffort'), 'input_modalities': modalities,
             'unsupported_efforts': [e for e in efforts if isinstance(e, str) and e not in EFFORT_LABELS]})
         seen.add(model)
     return result
@@ -121,20 +151,14 @@ def discover(force=False):
 
 
 def available_settings(row):
-    entry = next((x for x in settings_entries() if x['model'] == row['model']), None)
-    if not entry or not {'text', 'image'} <= set(row['input_modalities']): return None
-    spec = entry['parameters']['reasoning_effort']
-    spec['options'] = [x for x in spec['options'] if x['value'] in row['efforts']]
-    if not spec['options']: return None
-    if spec['default'] not in [x['value'] for x in spec['options']]: spec['default'] = spec['options'][0]['value']
-    entry['short_label'] = entry['compact_label'] = row['display_name']
-    return entry
+    record = catalog_record(row)
+    if not record: return None
+    return _settings_entry(row['model'], record)
 
 
 def assert_available(model, effort):
-    rows = discover(force=True) if model not in QUALIFICATIONS['models'] else discover()
+    rows = discover()
     row = next((x for x in rows if x['model'] == model), None)
-    if not qualified(model): raise ValueError('CODEX_MODEL_NOT_QUALIFIED')
     entry = available_settings(row) if row else None
     if not entry or effort not in [x['value'] for x in entry['parameters']['reasoning_effort']['options']]:
         raise ValueError('CODEX_MODEL_OR_EFFORT_UNAVAILABLE')

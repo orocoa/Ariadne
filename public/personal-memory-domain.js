@@ -32,14 +32,10 @@
     }
     return [...heads.values()];
   }
-  function active(records, evidence = null) {
-    const identities = evidence && new Set(evidence.map((entry) => entry.identity));
-    return latest(records).filter((record) => record.status === "ACTIVE"
-      && (!identities || !record.related_identities?.length || record.related_identities.every((identity) => identities.has(identity)))
-      && (!evidence || (record.evidence_bindings || []).every((binding) => {
-        const current = evidence.find((entry) => entry.identity === binding.identity);
-        return current && same(current.lineage, binding.lineage) && same(evidenceSemantic(current.semantic), binding.semantic);
-      })));
+  function active(records) {
+    // A saved Human statement is an independent record. Its linked card/source
+    // is provenance, not a lease on a particular revision of that card.
+    return latest(records).filter(record => record.status === "ACTIVE");
   }
   function validateRevision(record) {
     if (!record || record.contract_id !== "ariadne-personal-memory-revision-v1" || record.authority !== REVISION_AUTHORITY
@@ -52,6 +48,7 @@
   function getAll(database, name) {
     if (!database.objectStoreNames.contains(name)) return Promise.resolve([]);
     if (name === "source_documents" && database.getAllMetadata) return database.getAllMetadata(name);
+    if (database.getRecords) return database.getRecords(name);
     return new Promise((resolve, reject) => {
       const request = database.transaction(name, "readonly").objectStore(name).getAll();
       request.onsuccess = () => resolve(request.result || []);
@@ -84,7 +81,7 @@
       contract_id: "ariadne-personal-memory-proposal-v1", proposal_id: id("personal-proposal"),
       authority: "NON_AUTHORITATIVE_PROPOSAL", created_at: now(),
       operation: raw.operation, kind: raw.kind, text: text(raw.text), reason: text(raw.reason, 800), human_quote: quote,
-      human_message: text(human_message, 6000), origin: clone(origin),
+      human_message: text(human_message, 64000), origin: clone(origin),
       target_memory_id: target?.memory_id || null, expected_version: target?.version || 0,
       before_text: target?.text || null, evidence_bindings: bindings,
       related_identities: bindings.length ? bindings.map((entry) => entry.identity) : [...(target?.related_identities || [])],
@@ -108,14 +105,14 @@
           let revision = null;
           if (decision === "SAVE") {
             if ((current?.version || 0) !== proposal.expected_version || (current && current.status !== "ACTIVE")) throw new Error("personal_memory_version_conflict");
-            const Context = candidateContext();
-            const available = [...Context.confirmedRecords({ ...records, personal_memory_revisions: [] }), ...Context.workingRecords(records)];
+            const { confirmed, working } = candidateContext().projectEvidence({ ...records, personal_memory_revisions: [] });
+            const available = new Map([...confirmed, ...working].map(entry => [entry.identity, entry]));
             for (const binding of proposal.operation === "RETRACT" ? [] : proposal.evidence_bindings) {
-              const entry = available.find((item) => item.identity === binding.identity);
-              if (!entry || !same(entry.semantic, binding.semantic) || !same(entry.lineage, binding.lineage)) throw new Error("personal_memory_evidence_changed");
+              const entry = available.get(binding.identity);
+              if (!entry || !same(evidenceSemantic(entry.semantic), binding.semantic)) throw new Error("personal_memory_evidence_changed");
             }
-            if (proposal.operation !== "RETRACT" && (proposal.related_identities || []).some((identity) => !available.some((entry) => entry.identity === identity))) throw new Error("personal_memory_evidence_changed");
-            if (proposal.operation === "ADD" && active(records.personal_memory_revisions, available).some((entry) => entry.kind === proposal.kind
+            if (proposal.operation !== "RETRACT" && (proposal.related_identities || []).some((identity) => !available.has(identity))) throw new Error("personal_memory_evidence_changed");
+            if (proposal.operation === "ADD" && active(records.personal_memory_revisions).some((entry) => entry.kind === proposal.kind
               && entry.text === text(editedText ?? proposal.text) && same([...entry.related_identities].sort(), [...proposal.related_identities].sort()))) throw new Error("personal_memory_already_saved");
             revision = validateRevision({
               contract_id: "ariadne-personal-memory-revision-v1", revision_id: id("personal-revision"),

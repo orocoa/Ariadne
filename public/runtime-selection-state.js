@@ -7,6 +7,8 @@
 }(globalThis, function (root, Settings) {
   const KEY = "ariadne-model-selection-v2", CURRENT = "job-radar-selected-runtime", LEGACY = "ariadne-operation-runtimes-v1";
   const TRANSFER_CONSENT_KEY = "ariadne-model-transfer-consents-v1";
+  const CONVERSATION_CONSENT_KEY = "ariadne-conversation-entry-consents-v2";
+  const CONVERSATIONS = new Set(["personal_understanding", "job_overview", "candidate_conversation", "job_conversation"]);
   const TRANSFER_DISCLOSURE_VERSION = "conversation-full-resume-and-review-v3";
   const bindings = new Map();
   const transferConsents = new Map();
@@ -14,7 +16,7 @@
     const attachUpdates = () => {
       const script = root.document.createElement("script"); script.src = "/model-updates.js?v=1";
       root.document.head.append(script);
-      const entry = root.document.createElement("script"); entry.src = "/conversation-entry-consent.js?v=7";
+      const entry = root.document.createElement("script"); entry.src = "/conversation-entry-consent.js?v=workspace-once-20261110";
       root.document.head.append(entry);
     };
     if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", attachUpdates, { once: true });
@@ -67,8 +69,11 @@
     // for history/revisiting, but never let them route a turn to another service.
     const recent = root.AriadneProduct?.kind === "skill" && (state?.default?.revision === state?.revision ? state?.default
       : Object.values(state?.overrides || {}).find(value => value?.revision === state?.revision && value?.provider === raw.provider));
-    const chosen = [(scope && state?.overrides?.[scope]), (differingLegacy && legacy),
-      recent, (matches && state.default), (!state?.inherit?.[scope] && legacy), raw]
+    const scoped = [(scope && state?.overrides?.[scope]), (differingLegacy && legacy)];
+    // The native app has one visible model choice. Retain old page preferences
+    // as migration history, but they cannot override that explicit latest choice.
+    const chosen = [...(root.AriadneProduct?.kind === "skill" ? [recent, matches && state.default] : scoped),
+      ...scoped, (matches && state.default), (!state?.inherit?.[scope] && legacy), raw]
       .find(value => value && value.provider === raw.provider);
     const runtime = { mode: "model", provider: chosen.provider, model: Settings.currentModel(chosen.provider, chosen.model) };
     const rev = chosen.revision || `legacy:${runtime.provider}:${runtime.model}`;
@@ -122,24 +127,35 @@
       fail("RUNTIME_SELECTION_CHANGED");
     }
   }
-  const consentFingerprint = (snapshot, operation) => JSON.stringify([operation === "job_overview" ? "job-personal-full-resume-public-links-v4" : operation === "job_conversation" ? "job-workspace-full-resume-followup-v4" : TRANSFER_DISCLOSURE_VERSION, Settings.identity(snapshot)]);
-  function consentStore(storage = root.localStorage) {
+  const consentFingerprint = (snapshot, operation) => CONVERSATIONS.has(operation)
+    ? JSON.stringify(["workspace-conversation-full-context-resume-review-v1", snapshot.provider])
+    : JSON.stringify([operation === "job_overview" ? "job-personal-full-resume-public-links-v4" : operation === "job_conversation" ? "job-workspace-full-resume-followup-v4" : TRANSFER_DISCLOSURE_VERSION, Settings.identity(snapshot)]);
+  function consentAddress(operation, scope, storage) {
+    if (!CONVERSATIONS.has(operation)) return { store: TRANSFER_CONSENT_KEY, key: `${operation}:${scope}` };
+    const workspace = storage?.getItem("ariadne-content-workspace-v1");
+    return { store: CONVERSATION_CONSENT_KEY, key: /^[a-f0-9]{32}$/.test(workspace || "") ? JSON.stringify([workspace, "conversation"]) : null };
+  }
+  function consentStore(storage = root.localStorage, key = TRANSFER_CONSENT_KEY) {
     try {
-      const value = read(TRANSFER_CONSENT_KEY, storage);
+      const value = read(key, storage);
       return value && typeof value === "object" && !Array.isArray(value) ? value : {};
     } catch (_error) { return {}; }
   }
   function rememberedConsent(operation, scope, fingerprint, storage = root.localStorage) {
-    const values = consentStore(storage)[`${operation}:${scope}`];
+    const address = consentAddress(operation, scope, storage);
+    if (!address.key) return false;
+    const values = consentStore(storage, address.store)[address.key];
     return Array.isArray(values) && values.includes(fingerprint);
   }
   function updateRememberedConsent(operation, scope, fingerprint, accepted, storage = root.localStorage) {
     if (!storage || !fingerprint) return;
-    const state = consentStore(storage), key = `${operation}:${scope}`;
+    const address = consentAddress(operation, scope, storage), key = address.key;
+    if (!key) fail("RUNTIME_CONSENT_REQUIRED");
+    const state = consentStore(storage, address.store);
     const values = new Set(Array.isArray(state[key]) ? state[key] : []);
     if (accepted) values.add(fingerprint); else values.delete(fingerprint);
     if (values.size) state[key] = [...values].slice(-12); else delete state[key];
-    storage.setItem(TRANSFER_CONSENT_KEY, JSON.stringify(state));
+    storage.setItem(address.store, JSON.stringify(state));
   }
   function syncTransferConsent(operation, checkbox, storage = root.localStorage) {
     const scope = scopeFor(operation), entry = transferConsents.get(`${operation}:${scope}`);
@@ -156,10 +172,9 @@
     return accepted;
   }
   function bindTransferConsent(operation, checkbox) {
-    // A visible, explicit checkbox replaces the generic confirmation for this
-    // scope. Remember an accepted disclosure for the same browser origin and
-    // exact model/settings identity; a different recipient or settings revision
-    // remains unchecked until the Human accepts it.
+    // The conversation disclosure is remembered per workspace and recipient.
+    // Model/effort revisions still invalidate frozen requests, not this receipt.
+    // Import and attachment confirmation retain their separate authorities.
     const scope = scopeFor(operation), entry = { checkbox, fingerprint: null };
     transferConsents.set(`${operation}:${scope}`, entry);
     syncTransferConsent(operation, checkbox);
@@ -174,11 +189,12 @@
   function entryConsent(operation, storage = root.localStorage) {
     const scope = scopeFor(operation), runtime = resolve(operation, scope, storage);
     const fingerprint = runtime.mode === "model" && runtime.execution_settings ? consentFingerprint(runtime, operation) : null;
-    return { scope, runtime, fingerprint, token: JSON.stringify([scope, fingerprint]), accepted: Boolean(scope && fingerprint && rememberedConsent(operation, scope, fingerprint, storage)) };
+    const workspace = storage?.getItem("ariadne-content-workspace-v1");
+    return { scope, runtime, fingerprint, ready: /^[a-f0-9]{32}$/.test(workspace || ""), token: JSON.stringify([workspace, scope, fingerprint]), accepted: Boolean(scope && fingerprint && rememberedConsent(operation, scope, fingerprint, storage)) };
   }
   function acceptEntryConsent(operation, expected, storage = root.localStorage) {
     const current = entryConsent(operation, storage);
-    if (!current.scope || !current.fingerprint || current.token !== expected) fail("RUNTIME_SELECTION_CHANGED");
+    if (!current.ready || !current.scope || !current.fingerprint || current.token !== expected) fail("RUNTIME_SELECTION_CHANGED");
     updateRememberedConsent(operation, current.scope, current.fingerprint, true, storage);
     const explicit = transferConsents.get(`${operation}:${current.scope}`);
     if (explicit) {
@@ -192,12 +208,20 @@
     if (root.AriadneConversationEntry?.requiresConfirmation?.(operation)) fail("RUNTIME_CONSENT_REQUIRED");
     const explicit = transferConsents.get(`${operation}:${snapshot.execution_settings.scope}`);
     if (explicit) {
+      syncTransferConsent(operation, explicit.checkbox);
       if (!explicit.checkbox.checked || explicit.fingerprint !== consentFingerprint(snapshot, operation)) fail("RUNTIME_CONSENT_REQUIRED");
       return;
     }
     if (!snapshot.execution_settings.scope) return;
     if (rememberedConsent(operation, snapshot.execution_settings.scope, consentFingerprint(snapshot, operation))) return;
     if (root.AriadneConversationEntry) fail("RUNTIME_CONSENT_REQUIRED");
+    if (CONVERSATIONS.has(operation)) {
+      const accepted = root.confirm(`后续问题、当前对话所需的个人资料、职位、投递状态、备注、求职记录、已保存补充和对话历史将发送至 ${snapshot.provider === "codex" ? "Codex" : snapshot.provider}，可能消耗额度或产生 API 费用。简历生成、修改、独立事实审核及 PDF 用途检查可能追加调用；资料修改仍需保存，附件仍按本轮单独确认。是否同意？`);
+      if (!accepted) fail("RUNTIME_SELECTION_DECLINED");
+      assertCurrent(snapshot, operation);
+      updateRememberedConsent(operation, snapshot.execution_settings.scope, consentFingerprint(snapshot, operation), true);
+      return;
+    }
     const key = `ariadne-model-consent:${snapshot.execution_settings.scope}`;
     const fingerprint = JSON.stringify([Settings.identity(snapshot), snapshot.execution_settings.selection_revision]);
     if (root.sessionStorage?.getItem(key) !== fingerprint) {
@@ -212,5 +236,5 @@
     const raw = read(CURRENT), old = read(LEGACY)?.[operation];
     return old && old.provider === homepage().provider && old.model !== raw?.model;
   }
-  return Object.freeze({ KEY, TRANSFER_CONSENT_KEY, errorCopy, bind, bindings, scopeFor, homepage, eligibleModels, resolve, version, update, assertCurrent, beforeDispatch, bindTransferConsent, syncTransferConsent, entryConsent, acceptEntryConsent, hasOverride, legacyDifference });
+  return Object.freeze({ KEY, TRANSFER_CONSENT_KEY, CONVERSATION_CONSENT_KEY, errorCopy, bind, bindings, scopeFor, homepage, eligibleModels, resolve, version, update, assertCurrent, beforeDispatch, bindTransferConsent, syncTransferConsent, entryConsent, acceptEntryConsent, hasOverride, legacyDifference });
 }));

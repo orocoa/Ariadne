@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -18,8 +19,9 @@ assert.equal(D.validate({ ...record, text: '', images }).images.length, 1);
 await assert.rejects(D.prepareImages(Array(5).fill(png)));
 await assert.rejects(D.prepareImages([new File(['<script>'], 'fake.png', { type: 'image/png' })]));
 assert.throws(()=>D.validate({ ...record, images: [{ name: 'large.png', file: new Blob([new Uint8Array(5*1024*1024+1)], {type:'image/png'}) }] }));
-const pages = readFileSync(new URL('../public/v1-pages.js', import.meta.url), 'utf8');
-assert.match(pages, /if \(canonicalRevision\) byId\("open-candidate-delete"\).classList.add\("hidden"\)/);
+const pages = readPageSource();
+assert.match(pages, /canonicalRevision \? requestRemoval\(\) : deletePopover.open/);
+assert.match(pages, /createCardRemovalConfirmation\(removePersonalLibraryCard/);
 assert.match(pages, /if \(activeJobRevision\) byId\("open-job-delete"\).classList.add\("hidden"\)/);
 assert.match(readFileSync(new URL('../public/job-application.css', import.meta.url), 'utf8'), /textarea \{ resize: none; \}/);
 console.log('Job journal validation, image limits, Markdown preservation and detail parity PASS');

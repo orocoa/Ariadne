@@ -52,11 +52,12 @@ HUMAN_COPY_TURN_REFERENCE = re.compile(
 
 
 class JobConversationRuntimeError(ValueError):
-    def __init__(self, code: str, failure_layer: str, network_call_made: bool = False):
+    def __init__(self, code: str, failure_layer: str, network_call_made: bool = False, diagnostics=None):
         super().__init__(code)
         self.code = code
         self.failure_layer = failure_layer
         self.network_call_made = network_call_made
+        self.diagnostics = diagnostics or {}
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,8 @@ def validate_job_conversation_request(payload: Any) -> JobConversationRequest:
     compiled_context = dict(_mapping(value["compiled_context"], "CONTEXT_INVALID"))
     if compiled_context.get("contract_id") != "ariadne-job-provider-context-v1":
         raise JobConversationRuntimeError("CONTEXT_INVALID", "contract_validation")
+    if "source_coverage" in compiled_context and compiled_context["source_coverage"] != source_manifest.get("coverage"):
+        raise JobConversationRuntimeError("SOURCE_MANIFEST_INVALID", "contract_validation")
     application = compiled_context.get("application")
     if application is not None and (not isinstance(application, Mapping) or application.get("stage") not in MANIFEST["application_stages"] or application.get("authority") != "HUMAN_RECORDED_FOLLOWUP" or application.get("outcome") not in MANIFEST["change_targets"]["application.outcome"]["enum"] or not isinstance(application.get("note", ""), str) or len(application.get("note", "")) > 300):
         raise JobConversationRuntimeError("CONTEXT_INVALID", "contract_validation")
@@ -273,6 +276,7 @@ When context.candidate_delta includes current_candidate or changed_fields, treat
 References must use only the turn-local requirement_ref, candidate_ref and excerpt_ref values supplied in context.
 Turn-local references are only for structured fields. Never print requirement_ref, candidate_ref or excerpt_ref values in Human-visible message, explanations, uncertainties, recommendations, clarification or edit reasons; name the actual Job requirement or Candidate Material instead.
 For ordinary conversation use action exactly EXPLAIN. The only other valid actions are PROPOSE_JOB_EDIT and ASK_CLARIFICATION.
+When the user asks for evidence by requirement, gaps or an action plan, include structured findings for the requested requirements. Cite only relevant Candidate records, distinguish unconfirmed material, and leave candidate_refs empty when there is no evidence. Missing evidence alone never establishes a capability gap. Include concrete, verifiable next steps in recommendations, naming the requirement they address. Never assume the user has agreed to these actions.
 If auxiliary findings are not essential, return empty fit_findings, gap_findings and recommendations. If you include them, copy every requirement_ref and candidate_ref byte-for-byte from active_context; never substitute a title, label, index or newly invented reference.
 Valid fit assessments are SUPPORTED, PARTIALLY_SUPPORTED, UNSUPPORTED and UNKNOWN. Valid gap types are CAPABILITY_GAP, EVIDENCE_GAP, PRESENTATION_GAP, RELEVANCE_GAP, UNKNOWN and NEEDS_CLARIFICATION. Valid recommendation kinds are RESUME_POSITIONING, PROJECT_POSITIONING, PROJECT_IMPROVEMENT, LEARNING and EVIDENCE_COLLECTION.
 When no clarification or source retrieval is required, set clarification and source_need to null. When no change is requested, set changes to [].
@@ -548,6 +552,8 @@ def execute_job_conversation_request(
         raise JobConversationRuntimeError(error.code, error.failure_layer) from error
     provider_payload = augment_payload(build_job_conversation_payload(request), payload, JobConversationRuntimeError)
     status, response = provider_call(credential, apply_execution_settings(provider_payload, request.runtime_snapshot))
+    from src.conversation_control import effective_request
+    request = effective_request(request)
     output, usage = normalize_job_conversation_response(response, request, status)
     print(
         "job_conversation_acceptance submit_event=fired domain=job "

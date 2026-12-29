@@ -1,3 +1,4 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -118,7 +119,7 @@ const workspaceRevision = Truth.validateContextRevision({
 });
 assert.throws(
   () => Review.userEditOutcome(workspaceRevision, item.item_id, userEditedItem, "2026-09-02T13:02:00Z"),
-  /candidate_workspace_user_edit_requires_working_acceptance/,
+  /candidate_confirmed_working_lineage_missing/,
 );
 
 const durableSource = Truth.validateSourceDocument({
@@ -141,7 +142,7 @@ assert.equal(Review.isFullyCompletedSource(sourceId, completedRecords), true);
 assert.equal(Review.sourceImportState(sourceId, completedRecords), "COMPLETED");
 assert.equal(Review.sourceImportState(sourceId, { ...completedRecords, context_proposals: [{ ...proposal, status: "AWAITING_REVIEW" }] }), "PENDING_REVIEW");
 assert.equal(Review.sourceImportState("missing-source", completedRecords), "NEW");
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 const html = fs.readFileSync(path.join(root, "public", "personal-import.html"), "utf8");
 const styles = resolveVICSS(fs.readFileSync(path.join(root, "public", "styles.css"), "utf8"));
 assert.match(html, /candidate-review-surface/);
@@ -153,7 +154,7 @@ assert.match(pages, /proposalReviewMarkup\(proposals\[0\]/);
 assert.match(pages, /第 \$\{position\} \/ \$\{total\} 条/);
 assert.match(pages, /ensureItemProposalQueue\(database, proposalRecords\)/);
 assert.match(pages, /if \(!remaining\.length\) completeEmbeddedImport/);
-assert.match(pages, /persistUserEdit\(database, canonicalRevision, itemId, editedItem, \{ working_model: editedWorkingModel \}\)/);
+assert.match(pages, /CandidateCards\.saveCard\(database, \{ current_revision: canonicalRevision, item_id: itemId,[\s\S]*?item: editedItem, working_model: currentWorkingModel/);
 const reviewMarkup = pages.slice(pages.indexOf("function proposalReviewMarkup"), pages.indexOf("async function renderAwaitingCandidateReviews"));
 assert.match(reviewMarkup, /data-review-action="confirm"/);
 assert.match(reviewMarkup, /data-review-action="reject"/);
@@ -168,7 +169,7 @@ assert.match(pages, /setCompletedSourceSheet\(false\)/);
 assert.match(pages, /byId\("confirm-completed-source"\)\.addEventListener\("click"[\s\S]*completeEmbeddedImport\("personal", "personal-guide"\)/);
 assert.match(pages, /candidateReviewSourceIds/);
 assert.match(pages, /proposal\.source_document_ids\?\.some\(\(sourceId\) => candidateReviewSourceIds\.includes\(sourceId\)\)/);
-assert.match(pages, /async function runCandidateProcessing\(\) \{ return archiveSelectedSources\("candidate"\); \}/);
+assert.match(extractPageFunction("runCandidateProcessing"), /archiveSelectedSources\(\{ sources, adapter: LocalCandidate/);
 assert.match(pages, /document_size_limit_exceeded: "每个文件最大支持 30 MB；请压缩后重试。"/);
 assert.match(pages, /function showPersonalError\(error, selectionVersion = candidateSelectionVersion\) \{[\s\S]*byId\("personal-processing"\)\?\.classList\.add\("hidden"\)/);
 assert.match(pages, /document_size_limit_exceeded"\) \{[\s\S]*dialog\.showModal\(\)/);
@@ -178,6 +179,6 @@ assert.match(styles, /\.v1-error-dialog \{[\s\S]*max-width: min\(380px/);
 const candidateAcceptStart = pages.indexOf("const acceptCandidateFiles");
 const candidateAccept = pages.slice(candidateAcceptStart, pages.indexOf('installFileDropzone("personal-dropzone"', candidateAcceptStart));
 assert.match(candidateAccept, /candidateExecutionState = "READY"/);
-assert.match(pages, /button\.disabled = candidateProcessingInProgress \|\| !selectedCandidateSources\.length \|\| \(!modelReady && candidateExecutionState === "ARCHIVED"\)/);
+assert.match(pages, /button\.disabled = candidateFilesPending \|\| candidateProcessingInProgress \|\| !selectedCandidateSources\.length \|\| \(!modelReady && candidateExecutionState === "ARCHIVED"\)/);
 assert.doesNotMatch(pages.slice(pages.indexOf("function proposalReviewMarkup"), pages.indexOf("function initPersonalImport")), /candidateDuplicateScore|mergeCandidateRecords|\/api\/(?:deepseek|qwen|gemini)/);
 console.log("local_candidate_review_contract=pass");

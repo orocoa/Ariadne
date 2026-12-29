@@ -75,28 +75,26 @@ for (const phase of ['leaving', 'entering']) {
 }
 {
   const f = fixture(), pending = f.click(); f.events.pagehide(); await pending;
-  assert.equal(f.state().locked, true); assert.equal(f.state().focused, false);
-  f.events.pageshow({ persisted: true }); assert.equal(f.gate.hidden, false);
+  assert.equal(f.state().locked, false); assert.equal(f.state().focused, false);
+  f.events.pageshow({ persisted: true }); assert.equal(f.gate.hidden, true);
 }
 console.log('Entry motion PASS: six forms, whole-pane phases, duplicate click, input guard, scope change in both phases, reduced motion, failed consent, lifecycle cleanup');
 
 for (const id of ['personal-conversation-form', 'job-overview-form', 'candidate-workspace-composer', 'candidate-conversation-form', 'job-workspace-composer', 'job-conversation-form']) {
   const f = fixture(id, true, true);
-  assert.equal(f.state().locked, true, `${id}: remembered consent cannot bypass a new visit`);
-  await f.click(); assert.equal(f.state().locked, false);
-  f.root.AriadneConversationEntry.refresh(); assert.equal(f.state().locked, false, 'ordinary re-render does not interrupt the accepted visit');
-  f.change('b', true); assert.equal(f.state().locked, true, 'previously accepted other model still requires entry');
-  f.change('a', true); assert.equal(f.state().locked, true, 'switching back cannot revive earlier entry');
-  await f.click(); assert.equal(f.state().locked, false);
-  f.root.AriadneConversationEntry.resetVisit(); assert.equal(f.state().locked, true, 'retained iframe re-entry');
-  await f.click();
-  f.events.pagehide(); assert.equal(f.state().locked, true);
-  f.events.pageshow({persisted:true}); assert.equal(f.state().locked, true);
+  assert.equal(f.state().locked, false, `${id}: remembered workspace consent opens immediately`);
+  f.root.AriadneConversationEntry.refresh(); assert.equal(f.state().locked, false);
+  f.change('b', true); assert.equal(f.state().locked, false, 'accepted recipient remains open after settings change');
+  f.change('a', true); assert.equal(f.state().locked, false);
+  f.root.AriadneConversationEntry.resetVisit(); assert.equal(f.state().locked, false, 'retained iframe re-entry reuses consent');
+  f.events.pagehide(); assert.equal(f.state().locked, false);
+  f.events.pageshow({persisted:true}); assert.equal(f.state().locked, false);
+  assert.equal(f.state().accepts, 0, 'no synthetic acceptance or extra click');
 }
 for (const file of ['candidate-detail.html','job-detail.html','personal-import.html','jd-import.html','personal-understanding.html','job-overview.html']) {
-  assert.match(readFileSync(new URL('../public/'+file,import.meta.url),'utf8'),/data-entry-confirmation="visit"/);
+  assert.match(readFileSync(new URL('../public/'+file,import.meta.url),'utf8'),/data-entry-confirmation="workspace"/);
 }
-console.log('Every entry PASS: remembered consent, re-render, model return, page restore, six-page boot guard');
+console.log('Workspace entry PASS: remembered consent, re-render, model return, page restore, six-page boot guard');
 
 for (const id of ['personal-conversation-form','job-overview-form','candidate-workspace-composer','candidate-conversation-form','job-workspace-composer','job-conversation-form']) {
   const f = fixture(id);

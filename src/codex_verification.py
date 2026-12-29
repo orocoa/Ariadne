@@ -1,6 +1,7 @@
-"""Automatic, bounded synthetic qualification for newly discovered Codex models.
+"""Historical synthetic verifier; not invoked by the current product runtime.
 
-Records live outside the installation. Discovery alone never grants eligibility.
+Retained for old evidence and diagnostics, never as model eligibility authority.
+Records live outside the installation.
 No credentials, career data, client prompts or client images enter this worker.
 """
 import base64

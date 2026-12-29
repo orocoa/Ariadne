@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
+from src import model_http
 from web_app import WebApplication
 from src.web_execution import Sessions, ImportRegistry, WebBoundaryError
 from src.runtime_binding import BROWSER_CREDENTIAL
@@ -116,7 +117,7 @@ class HostedRuntimeTests(unittest.TestCase):
         request = own_request(FIXTURE["request"])
         def execute(payload, reader, render, call):
             return {"synthetic_owner": reader(BROWSER_CREDENTIAL), "operation": payload["operation_identity"]["operation_id"]}
-        with patch.object(app, "execute_candidate_model_request", side_effect=execute) as execute:
+        with patch.object(model_http, "execute_candidate_model_request", side_effect=execute) as execute:
             path = "/api/candidate-model-structure"
             self.assertEqual(invoke(self.web, path, request)[0], 200)
             self.assertEqual(invoke(self.web, path, request)[0], 200)
@@ -189,7 +190,7 @@ class HostedRuntimeTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 fixture = runpy.run_path(str(Path(__file__).with_name(file)))
             request = own_request(fixture[name])
-            with patch.object(app, "render_complete_pdf_pages", return_value=[("1", b"synthetic-image")]), \
+            with patch.object(model_http, "render_complete_pdf_pages", return_value=[("1", b"synthetic-image")]), \
                  patch.object(app, "call_ariadne_model", side_effect=RuntimeError("synthetic transport stop")) as transport:
                 invoke(self.web, "/api/" + route, request)
                 self.assertEqual(transport.call_count, 1, route)

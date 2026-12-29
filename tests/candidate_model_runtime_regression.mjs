@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -249,10 +250,10 @@ for (const invalidResult of [
   { ...result, candidate_proposal: { ...candidateProposal, items: [{ ...candidateProposal.items[0], source_refs: [] }] } },
 ]) assert.throws(() => CandidateModel.proposalsFor({ source, run: running, result: invalidResult, operationIdentity }));
 
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 const html = fs.readFileSync(path.join(root, "public", "personal-import.html"), "utf8");
 const modelWorkspaceUi = fs.readFileSync(path.join(root, "public", "model-workspace-ui-domain.js"), "utf8");
-const server = fs.readFileSync(path.join(root, "app.py"), "utf8");
+const server = ["app.py", "src/model_http.py", "src/conversation_http.py"].map(file => fs.readFileSync(path.join(root, file), "utf8")).join("\n");
 const modelRun = pages.slice(pages.indexOf("async function executeCandidateModelProcessing"), pages.indexOf("function initPersonal"));
 const consentFlow = pages.slice(pages.indexOf("async function openCandidateModelConsent"), pages.indexOf("function runCandidateModelProcessing"));
 assert.match(html, /id="candidate-model-consent-dialog"/);
@@ -331,15 +332,15 @@ assert.match(pages, /ProductShell\.showWorkspace\(workspace, \{ source_name: sou
 assert.match(productShell, /modelWorkspaceUi\.setProcessingState\(\{ processing: workspace\.processing, content: workspace\.content, save: workspace\.save, active: processing \}\)/);
 assert.match(pages, /candidateClarifications\?\.update/);
 assert.match(pages, /CandidateModel\.editedCandidateWorkingModel/);
-assert.match(pages, /CandidateModel\.synchronizedCandidateWorkingModel/);
-assert.match(pages, /canonicalRevision\.contract_id === "ariadne-context-revision-v2"/);
-assert.match(pages, /LocalCandidateReview\.persistUserEdit\(database, canonicalRevision, itemId, confirmedItem, \{ working_model: confirmedWorkingModel \}\)/);
+assert.match(pages, /CandidateCards\.prepareConversation\(database, canonicalRevision, itemId, sourceId\)/);
+assert.doesNotMatch(pages, /canonicalRevision\.contract_id === "ariadne-context-revision-v2"/);
+assert.equal((pages.match(/CandidateCards\.saveCard\(database/g) || []).length, 2, "manual and AI saves share one card-scoped writer");
 assert.match(pages, /Truth\.persistCandidateWorkingModel/);
 assert.match(pages, /Truth\.applyWorkspaceAcceptance/);
 assert.match(pages, /Truth\.persistWorkspaceAcceptance/);
 assert.match(pages, /candidate_working_model_stale/);
 assert.match(pages, /function requestCandidateWorkspaceExit\(destination\)[\s\S]*candidateWorkspaceEditDirty[\s\S]*dialog\.showModal\(\)/);
-assert.match(pages, /job-radar-v1-import-view-state/);
+assert.match(fs.readFileSync(path.join(root, "public/page-navigation.js"), "utf8"), /job-radar-v1-import-view-state/);
 assert.match(pages, /job-radar-v1-workspace-back/);
 assert.match(pages, /job-radar-v1-workspace-close/);
 assert.match(pages, /function beginCandidateWorkspaceView\(\)/);
@@ -366,9 +367,9 @@ assert.match(html, /id="candidate-card-back"[^>]*aria-label="返回全部卡片"
 assert.doesNotMatch(html, /← 返回全部卡片/);
 assert.doesNotMatch(html, /返回导入/);
 assert.match(styles, /\.v1-workspace-content-pane\.is-detail \.v1-workspace-content-footer \{ display: none; \}/);
-assert.match(styles, /:is\(\.v1-detail-overlay\.is-import-workspace,\.v1-detail-overlay\.is-personal-supplement\)[^{]*\.v1-detail-overlay-close::before/);
+assert.match(styles, /\.v1-detail-overlay\.is-import-workspace \.v1-detail-overlay-close::before/);
 assert.match(styles, /:is\(\.v1-embedded-detail\[data-v1-page="personal-import"\],\.v1-embedded-detail\[data-v1-page="job-import"\]\)\.v1-workspace-view \.v1-workspace-shell \{[^}]*background: transparent;[^}]*box-shadow: none;/);
-assert.match(styles, /\.v1-workspace-pane-header \{ padding: 22px 24px 14px; \}/);
+assert.match(styles, /\.v1-workspace-pane-header \{ min-width: 0; padding: 22px 24px 14px; \}/);
 assert.doesNotMatch(styles, /\.v1-workspace-pane-header \{ border-bottom:/);
 assert.match(styles, /\.v1-workspace-content-footer \{[^}]*padding: 12px 24px 18px;/);
 assert.match(styles, /\.v1-workspace-content-footer \{[^}]*justify-content: flex-start;/);
@@ -391,7 +392,9 @@ assert.match(styles, /\.v1-workspace-content-pane,\.v1-ariadne-pane \{[^}]*borde
 assert.match(styles, /\.v1-workspace-scroll-region,\.v1-workspace-history \{[^}]*overflow-y: auto;/);
 assert.doesNotMatch(modelRun, /processCandidateSource|processCandidateProposal|local-candidate-structure|career_evidence|Demo\./);
 assert.equal((modelRun.match(/fetch\("\/api\/candidate-model-structure"/g) || []).length, 1);
-assert.match(server, /self\.execution_registry\("CANDIDATE_MODEL_EXECUTIONS"\)\.begin\(validated_request\.operation_id, validated_request\.source_document\["source_document_id"\]\)/);
+assert.match(server, /self\.run_model_import\("CANDIDATE"\)/);
+assert.match(server, /registry = self\.execution_registry\("CANDIDATE_MODEL_EXECUTIONS" if candidate else "JOB_MODEL_IMPORT_EXECUTIONS"\)/);
+assert.match(server, /state, cached = registry\.begin\(validated\.operation_id, validated\.source_document\["source_document_id"\]\)/);
 assert.match(server, /candidate-model-operation-state\/delete/);
 assert.match(pages, /fetch\("\/api\/candidate-model-operation-state\/delete"/);
 

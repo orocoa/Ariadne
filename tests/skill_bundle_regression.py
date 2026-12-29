@@ -83,14 +83,15 @@ class SkillTests(unittest.TestCase):
             self.assertEqual(ready["status"], "ready", ready)
             self.assertFalse(ready["pairing_required"])
             return proc, ready
-        def request(ready, path, payload=None, origin=None):
+        def request(ready, path, payload=None, origin=None, include_headers=False):
             from urllib.parse import urlparse
             port = urlparse(ready["url"]).port
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             headers = {"Content-Type": "application/json", "Origin": origin or ready["url"].rstrip("/")}
             conn.request("POST" if payload else "GET", path, json.dumps(payload) if payload else None, headers)
-            response = conn.getresponse(); body = response.read(); status = response.status; conn.close()
-            return status, body
+            response = conn.getresponse(); body = response.read(); status = response.status
+            response_headers = dict(response.getheaders()); conn.close()
+            return (status, body, response_headers) if include_headers else (status, body)
         payload = {"workspace": "a" * 32, "database": "job-radar-local-first-v1"}
         original = b"synthetic source retained through a Skill restart"
         record = {"source_document_id": "source-synthetic", "filename": "synthetic.txt",
@@ -102,6 +103,10 @@ class SkillTests(unittest.TestCase):
             self.assertEqual(status, 302)
             status, body = request(ready, "/workspace.html")
             self.assertEqual(status, 200); self.assertIn(b'data-v1-page="workspace"', body)
+            for stylesheet in ("/styles.css", "/vi/tokens.css", "/ai-composer.css"):
+                status, body, headers = request(ready, stylesheet, include_headers=True)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("Cache-Control"), "no-cache", stylesheet)
             self.assertNotIn(b'id="runtime-selector"', body)
             status, body = request(ready, "/product-config.js")
             self.assertIn(b'"kind": "skill"', body)

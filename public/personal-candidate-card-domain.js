@@ -4,11 +4,12 @@
   const dep = (name, file) => root[name] || (typeof module === "object" ? require(file) : null);
   const api = factory(dep("AriadneTruthPersistence", "./truth-persistence-domain.js"),
     dep("AriadneRawSourceStorage", "./raw-source-storage-domain.js"),
-    dep("AriadnePersonalContext", "./personal-context-domain.js"));
+    dep("AriadnePersonalContext", "./personal-context-domain.js"),
+    dep("AriadneLocalCandidateReview", "./local-candidate-review-domain.js"));
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadnePersonalCandidateCards = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function create(Truth, RawSource, PersonalContext) {
-  if (!Truth || !RawSource || !PersonalContext) throw new Error("personal_candidate_card_dependencies_required");
+}(typeof globalThis !== "undefined" ? globalThis : this, function create(Truth, RawSource, PersonalContext, Cards) {
+  if (!Truth || !RawSource || !PersonalContext || !Cards) throw new Error("personal_candidate_card_dependencies_required");
 
   const PAYLOAD_CONTRACT = "ariadne-personal-conversation-candidate-proposal-v1";
   const ACCEPTED_PAYLOAD_CONTRACT = "ariadne-personal-conversation-candidate-payload-v1";
@@ -161,8 +162,9 @@
   }
 
   async function decide(database, proposalId, decision, values = null) {
-    const proposals = await readAll(database, "context_proposals");
-    const proposal = Truth.validateProposal(proposals.find((entry) => entry.proposal_id === proposalId));
+    const record = database.getRecord ? await database.getRecord("context_proposals", proposalId)
+      : (await readAll(database, "context_proposals")).find(entry => entry.proposal_id === proposalId);
+    const proposal = Truth.validateProposal(record);
     if (proposal.status !== "AWAITING_REVIEW" || proposal.payload?.contract_id !== PAYLOAD_CONTRACT) throw new Error("personal_candidate_card_proposal_unavailable");
     const reviewedAt = now();
     if (decision === "REJECT") {
@@ -176,14 +178,10 @@
     const target = proposal.payload.target;
     let current = null, contextId, acceptedPayload;
     if (proposal.payload.operation === "UPDATE") {
-      const revisions = await readAll(database, "candidate_context_revisions");
-      current = revisions.filter((entry) => entry.context_id === target.context_id).sort((a, b) => b.version - a.version)[0] || null;
+      current = database.getRecord ? await database.getRecord("candidate_context_revisions", target.revision_id)
+        : (await readAll(database, "candidate_context_revisions")).find(entry => entry.revision_id === target.revision_id) || null;
       if (!current || current.revision_id !== target.revision_id || current.version !== target.version) throw new Error("context_version_conflict");
-      const index = (current.payload.items || []).findIndex((entry) => entry.item_id === target.item_id);
-      if (index < 0) throw new Error("candidate_item_not_found");
-      acceptedPayload = clone(current.payload); acceptedPayload.items[index] = item;
-      acceptedPayload.user_edits = [...(acceptedPayload.user_edits || []), { support_relation: "USER_CONFIRMED", edited_at: reviewedAt, paths: [`/items/${index}`] }];
-      contextId = current.context_id;
+      return Cards.saveCard(database, { current_revision: current, item_id: target.item_id, item, proposal, reviewed_at: reviewedAt });
     } else {
       contextId = `candidate-context-${proposal.source_document_ids.at(-1).replace(/[^a-z0-9_-]+/gi, "-")}-${item.item_id.replace(/[^a-z0-9_-]+/gi, "-")}`;
       acceptedPayload = { contract_id: ACCEPTED_PAYLOAD_CONTRACT, candidate_material_type: "other", items: [item],

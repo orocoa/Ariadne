@@ -23,6 +23,7 @@
   const nowIso = () => new Date().toISOString();
 
   function getAll(database, storeName) {
+    if (database.getRecords) return database.getRecords(storeName);
     return new Promise((resolve, reject) => {
       const request = database.transaction(storeName, "readonly").objectStore(storeName).getAll();
       request.onsuccess = () => resolve(request.result || []);
@@ -31,6 +32,7 @@
   }
 
   function get(database, storeName, key) {
+    if (database.getRecord) return database.getRecord(storeName, key).then(value => value ?? null);
     return new Promise((resolve, reject) => {
       const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
       request.onsuccess = () => resolve(request.result || null);
@@ -74,7 +76,7 @@
     });
   }
 
-  function createAnalysis({ session, execution, job_revision: jobRevision, job_subject: jobSubject, candidate_snapshot: candidateSnapshot, candidate_delta: candidateDelta, source_excerpt_manifest: sourceManifest, runtime_snapshot: runtimeSnapshot, output, previous_analysis_id: previousAnalysisId = null }) {
+  function createAnalysis({ session, execution, job_revision: jobRevision, job_subject: jobSubject, candidate_snapshot: candidateSnapshot, candidate_delta: candidateDelta, source_excerpt_manifest: sourceManifest, runtime_snapshot: runtimeSnapshot, output, previous_analysis_id: previousAnalysisId = null, followup = null }) {
     Conversation.assertHumanCopySafe(output);
     const subject = Conversation.normalizedJobSubject(jobSubject || jobRevision);
     return Object.freeze({
@@ -88,6 +90,7 @@
         revision_id: subject.subject_id,
         version: subject.version,
         authority: subject.authority,
+        ...(followup ? { followup: clone(followup) } : {}),
       },
       candidate_observation: {
         confirmed_manifest: clone(candidateSnapshot.confirmed_manifest),
@@ -124,18 +127,22 @@
   }
 
   async function latestAnalysis(database, jobContextId) {
-    const records = await getAll(database, "job_analyses");
+    const records = database.getRecords ? await database.getRecords("job_analyses", { where: { job_context_id: jobContextId } }) : await getAll(database, "job_analyses");
     return records.filter((entry) => entry?.job_observation?.context_id === jobContextId && entry?.status === "SUCCEEDED")
       .sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)))[0] || null;
   }
 
   async function messages(database, conversationId) {
-    return (await getAll(database, "job_conversation_messages")).filter((entry) => entry.conversation_id === conversationId)
+    const records = database.getRecords ? await database.getRecords("job_conversation_messages", { where: { conversation_id: conversationId } }) : await getAll(database, "job_conversation_messages");
+    return records.filter((entry) => entry.conversation_id === conversationId)
       .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)));
   }
 
   async function persistSuccessfulTurn(database, { execution, analysis, assistant_message: assistantMessage, change_proposal: changeProposal = null, resume_task: resumePrepared = null, personal_snapshot: personalSnapshot = null }) {
+    if (assistantMessage.turn_id && assistantMessage.turn_id !== execution.execution_id) throw new JobPersistenceError("job_turn_message_mismatch");
     const completed = transitionExecution(execution, "SUCCEEDED");
+    const boundAssistant = Object.freeze({ ...clone(assistantMessage), turn_id: execution.execution_id,
+      candidate_fingerprint: analysis.candidate_observation.aggregate_fingerprint, runtime_snapshot_id: analysis.runtime.runtime_snapshot_id });
     const Candidate = globalThis.AriadneJobCandidateContext || (typeof module === "object" ? require("./job-candidate-context-domain.js") : null);
     const personalStores = personalSnapshot ? Candidate.transactionStores(personalSnapshot, database) : [];
     return new Promise((resolve, reject) => {
@@ -146,8 +153,8 @@
       if (changeProposal) transaction.objectStore("job_change_proposals").add(clone(changeProposal));
       transaction.objectStore("job_turn_executions").put(clone(completed));
       transaction.objectStore("job_analyses").add(clone(analysis));
-      transaction.objectStore("job_conversation_messages").add({ ...clone(assistantMessage), candidate_fingerprint: analysis.candidate_observation.aggregate_fingerprint, runtime_snapshot_id: analysis.runtime.runtime_snapshot_id });
-      transaction.oncomplete = () => resolve(Object.freeze({ execution: completed, analysis, assistant_message: assistantMessage }));
+      transaction.objectStore("job_conversation_messages").add(clone(boundAssistant));
+      transaction.oncomplete = () => resolve(Object.freeze({ execution: completed, analysis, assistant_message: boundAssistant }));
       transaction.onerror = () => reject(resumeError || transaction.error || new JobPersistenceError("job_turn_persistence_failed"));
       transaction.onabort = () => reject(resumeError || transaction.error || new JobPersistenceError("job_turn_persistence_failed"));
     });

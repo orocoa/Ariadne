@@ -14,7 +14,7 @@ const schema = JSON.parse(fs.readFileSync(path.join(root, "data", "truth_persist
 assert.equal(Truth.CONTRACT_ID, schema["x-contract-id"]);
 assert.equal(Truth.DB_NAME, schema["x-indexeddb-name"]);
 assert.equal(Truth.DB_VERSION, schema["x-indexeddb-version"]);
-assert.equal(Truth.DB_VERSION, 20, "the task/document store upgrade has an explicit new database version");
+assert.equal(Truth.DB_VERSION, 21, "the job plan store upgrade has an explicit new database version");
 assert.deepEqual(
   Truth.STORE_SPECS.map(({ name, keyPath, lifecycle }) => ({ name, keyPath, lifecycle })),
   schema["x-stores"],

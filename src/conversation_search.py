@@ -9,6 +9,19 @@ FUNCTIONS = frozenset({'deliver_candidate_action', 'deliver_job_conversation',
                        'deliver_personal_understanding', 'deliver_job_overview'})
 MAX_CALLS = 12
 
+
+def request_setting(payload):
+    """An explicit per-turn switch; old clients keep their existing behavior."""
+    if not isinstance(payload, dict) or 'conversation_options' not in payload: return True
+    options = payload['conversation_options']
+    if (not isinstance(options, dict) or set(options) != {'web_search'}
+            or type(options['web_search']) is not bool or payload.get('phase', 'DISCUSS') != 'DISCUSS'):
+        raise ValueError('CONVERSATION_OPTIONS_INVALID')
+    snapshot = payload.get('runtime_snapshot')
+    if options['web_search'] and (not isinstance(snapshot, dict) or snapshot.get('provider') != 'codex'):
+        raise ValueError('PUBLIC_SEARCH_UNAVAILABLE')
+    return options['web_search']
+
 INSTRUCTIONS = '''
 PUBLIC SEARCH BOUNDARY ariadne-public-search-v1:
 This conversation has live public web search. Earlier messages saying search is

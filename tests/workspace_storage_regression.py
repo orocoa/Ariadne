@@ -115,4 +115,33 @@ with tempfile.TemporaryDirectory() as temporary:
     rejected("WORKSPACE_STORE_INVALID", lambda: store.read(workspace, database, ["private_files"]))
     other = store.read("b" * 32, database, names)
     assert not other["initialized"], "workspaces never merge by filename or title"
-print("PASS workspace files: atomic migration, originals, no semantic mirror, history, corruption, conflicts, scope")
+    # One library's IO cannot hold every workspace in the process hostage.
+    # The same workspace is still serialized across independent storage objects.
+    import threading
+    entered, release, released, attempted, same_entered = [threading.Event() for _ in range(5)]
+    def hold():
+        with store._locked(workspace):
+            entered.set()
+            release.wait(5)
+        released.set()
+    def same_workspace():
+        attempted.set()
+        with WorkspaceStorage(root)._locked(workspace):
+            same_entered.set()
+    first_thread = threading.Thread(target=hold)
+    second_thread = threading.Thread(target=same_workspace)
+    first_thread.start()
+    try:
+        assert entered.wait(2)
+        second_thread.start()
+        assert attempted.wait(2)
+        assert not same_entered.wait(.02), "one workspace retains a shared lock"
+        with store._locked("d" * 32):
+            assert not released.is_set(), "unrelated workspaces must not share a process-wide IO lock"
+    finally:
+        release.set()
+        first_thread.join(2)
+        if second_thread.ident is not None:
+            second_thread.join(2)
+    assert same_entered.is_set() and not first_thread.is_alive() and not second_thread.is_alive()
+print("PASS workspace files: atomic migration, originals, no semantic mirror, history, corruption, conflicts, scope, workspace lock isolation")

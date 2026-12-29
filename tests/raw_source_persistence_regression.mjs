@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -198,7 +199,7 @@ assert.equal(failingDatabase.records.get("source_documents").size, 0);
 
 const rawModuleText = fs.readFileSync(path.join(root, "public", "raw-source-storage-domain.js"), "utf8");
 assert.doesNotMatch(rawModuleText, /\bfetch\s*\(|XMLHttpRequest|Provider|MODEL_CALL/);
-assert.match(fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8"), /RawSource\.persistArchive\(database, documents, sourceUrl, displayName\)/);
+assert.match(readPageSource(), /RawSource\.persistArchive\(database, documents, sourceUrl \|\| null, displayName\)/);
 
 console.log(JSON.stringify({
   raw_write_read_types: fixtures.length,

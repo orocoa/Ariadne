@@ -1,3 +1,5 @@
+import { assertOriginalArchiveOrder } from './helpers/archive-order.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -18,15 +20,20 @@ const candidateDetail = read("candidate-detail.html");
 const jd = read("jd.html");
 const jobImport = read("jd-import.html");
 const jobDetail = read("job-detail.html");
-const pages = read("v1-pages.js");
+const pages = read("page-navigation.js") + "\n" + readPageSource();
 const styles = resolveVICSS(read("styles.css"));
 
 for (const html of [workspace, personal, personalImport, candidateDetail, jd, jobImport, jobDetail]) {
   assert.match(html, /v1-motion-33/);
   assert.match(html, /floating-window\.js\?v=v1-motion-33/);
   assert.match(html, /v1-demo-domain\.js\?v=v1-motion-33/);
-  assert.ok(html.indexOf("runtime-capabilities.js") < html.indexOf("runtime-capability-gate.js"));
-  assert.ok(html.indexOf("runtime-capability-gate.js") < html.indexOf("v1-pages.js"));
+  if (html === workspace) {
+    assert.doesNotMatch(html, /v1-pages\.js|runtime-capability-gate\.js|model-settings-catalog-data\.js/);
+    assert.ok(html.indexOf("page-navigation.js") < html.indexOf("workspace.js"));
+  } else {
+    assert.ok(html.indexOf("runtime-capabilities.js") < html.indexOf("runtime-capability-gate.js"));
+    assert.ok(html.indexOf("runtime-capability-gate.js") < html.indexOf("v1-pages.js"));
+  }
 }
 
 // Workspace and navigation grammar.
@@ -62,12 +69,12 @@ assert.match(candidateDetail, /candidate-conversation-form/);
 assert.match(candidateDetail, /<button type="submit" aria-label="发送"><\/button>/);
 assert.doesNotMatch(candidateDetail, /<button type="submit" aria-label="发送">↑<\/button>/);
 assert.match(candidateDetail, /candidate-patch-proposal/);
-assert.match(candidateDetail, /直接编辑预览/);
+assert.match(candidateDetail, /id="direct-edit-preview"[^>]*data-review-preview[\s\S]*?修改预览[\s\S]*?data-edit-changes/);
 assert.match(candidateDetail, /id="open-direct-edit"[^>]*>编辑</);
 assert.doesNotMatch(candidateDetail, /直接编辑摘要与事实/);
 assert.match(pages, /const conversationAllowed = runtime\.mode === "model" && gate\.allowed/);
 assert.match(pages, /ProductShell\.applyDetailRuntime\(shell,/);
-assert.match(read("product-shell-domain.js"), /shell\.edit\.classList\.toggle\("hidden", conversationAllowed\)/);
+assert.match(read("product-shell-domain.js"), /shell\.edit\.classList\.remove\("hidden"\)/, "personal and job direct editing is reachable in model mode");
 assert.doesNotMatch(pages, /preview-source|appendDemoMessage|initCandidateConversation|initJobConversation/);
 assert.match(read("product-shell-domain.js"), /panel\.scrollIntoView\(\{ behavior: "smooth", block: "start" \}\)/);
 
@@ -318,18 +325,19 @@ assert.match(pages, /SourceInput\.renderBundlePreview\([\s\S]*selectedCandidateS
 assert.doesNotMatch(pages, /支持多文件|可上传多个文件|批量上传/);
 assert.match(read("source-input-domain.js"), /for \(const source of sources\)/);
 assert.doesNotMatch(pages, /await processCandidateSource\(/);
-assert.match(pages, /async function archiveSelectedSources\(kind\)[\s\S]*SourceInput\.persistDurableBundle/);
+assert.match(pages, /async function archiveSelectedSources\(\{ sources, adapter[\s\S]*SourceInput\.persistDurableBundle/);
 assert.doesNotMatch(pages, /LocalCandidate\.processingRunFor\(/);
 assert.match(pages, /原件保存未完成，请重试/);
 // Completion is reachable from proposal review, candidate removal, durable-source
-// acknowledgement, and the accepted Candidate Workspace publication path.
-assert.equal((pages.match(/completeEmbeddedImport\("personal"/g) || []).length, 4);
+// acknowledgement, accepted Candidate Workspace, and confirmed card removal.
+assert.equal((pages.match(/completeEmbeddedImport\("personal"/g) || []).length, 5);
 assert.match(pages.slice(pages.indexOf("async function reviewCandidateProposal"), pages.indexOf("function showCandidateSource")), /completeEmbeddedImport\("personal"/);
 assert.match(pages.slice(pages.indexOf("async function initCandidateDetail"), pages.indexOf("function jobCardMarkup")), /persistRemoval\(database, canonicalRevision, itemId\)[\s\S]*completeEmbeddedImport\("personal"/);
-assert.match(read("source-input-domain.js"), /accept\(event\.dataTransfer\?\.files/);
+assert.match(read("source-input-domain.js"), /accept\(files, \{ replace: false, captured_via: "DRAG_DROP" \}/);
 assert.match(pages, /async function acceptJobFiles\(files, \{ replace = false/);
 assert.match(pages, /const selectedFiles = Array\.from\(files \|\| \[\]\)/);
-assert.match(pages, /Promise\.allSettled\(selectedFiles\.map/);
+assert.equal((pages.match(/await prepareSelectedFiles\(selectedFiles,/g) || []).length, 2);
+assert.match(pages, /prepareSelectedFiles\(selectedFiles, prepare\)[\s\S]*?await mapSourceReads\(selectedFiles/);
 assert.doesNotMatch(pages, /modelMode && selectedFiles\.length !== 1/);
 assert.match(pages, /const batchKey = !replace && selectedJobSources\[0\]\?\.batch_id/);
 assert.match(pages, /LocalJob\.prepareSource/);
@@ -350,14 +358,7 @@ assert.doesNotMatch(pages, /selectedJobProcessingMode|configureJobProcessingMode
 assert.match(read("source-input-domain.js"), /for \(const source of sources\)/);
 assert.doesNotMatch(pages, /await processJobSource\(/);
 // A failed pending paste cannot fall through to archiving an obsolete source.
-const jobEntryCode = pages.slice(pages.indexOf("  async function runJobProcessing("), pages.indexOf("  function jobReviewMarkup("));
-let archivedAfterFailure = false;
-const runJobProcessing = vm.runInNewContext(`${jobEntryCode}; runJobProcessing`, {
-  prepareCurrentJobPaste: async () => { throw Error("synthetic paste preparation failed"); },
-  archiveSelectedSources: () => { archivedAfterFailure = true; },
-});
-await assert.rejects(runJobProcessing(), /synthetic paste preparation failed/);
-assert.equal(archivedAfterFailure, false, "preparation failure must not save an obsolete original");
+await assertOriginalArchiveOrder();
 assert.match(pages, /原件保存未完成，请重试；已成功保存的文件会保留。/);
 assert.match(pages, /await renderAwaitingJobReviews\(\{ reset: true \}\)/);
 assert.match(pages, /if \(!remaining\.length\) \{/);

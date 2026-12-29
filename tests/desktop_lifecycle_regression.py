@@ -140,7 +140,7 @@ def initialize_database():
         unrelated = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'])
         self.processes.extend([process, unrelated])
         for _ in range(100):
-            if child_file.exists(): break
+            if child_file.exists() and child_file.read_text().strip().isdigit(): break
             time.sleep(.02)
         detached = int(child_file.read_text())
         module.stop_owned_server(process)

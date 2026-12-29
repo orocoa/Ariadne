@@ -15,7 +15,6 @@
 
   const CONTRACT_ID = "ariadne-candidate-conversation-context-v1";
   const COMPILER_VERSION = "candidate-conversation-context-compiler-v2";
-  const HISTORY_TURN_LIMIT = 500;
   const DEFAULT_MAX_SERIALIZED_BYTES = 256000;
   const FORBIDDEN_KEY = /(?:api[_-]?key|authorization|credential|access[_-]?token|refresh[_-]?token|raw[_-]?(?:pdf|response|http)|pdf[_-]?bytes|rendered[_-]?page|image[_-]?data)/i;
   const FORBIDDEN_VALUE = /(?:\bBearer\s+\S+|\b(?:sk|rk|pk|sess)-[A-Za-z0-9_-]{8,}|^data:(?:application|image)\/|%PDF)/i;
@@ -162,7 +161,8 @@
       try { message = Persistence.validateMessage(raw); } catch (_error) { return; }
       if (message.conversation_id !== currentMessage.conversation_id) return;
       const turn = byTurn.get(message.turn_id) || {};
-      turn[message.role.toLowerCase()] = message;
+      if (message.role === "USER" && turn.user) turn.user = { ...turn.user, text: `${turn.user.text}\n\n${message.text}` };
+      else turn[message.role.toLowerCase()] = message;
       byTurn.set(message.turn_id, turn);
     });
     const complete = [...byTurn.entries()].filter(([turnId, pair]) => pair.user
@@ -180,7 +180,6 @@
         target_item_ids: (actionsByTurn.get(turnId).normalized_action.patches || []).map((patch) => patch.target_item_id),
       } : null,
     })).sort((left, right) => left.user.created_at.localeCompare(right.user.created_at) || left.turn_id.localeCompare(right.turn_id));
-    if (complete.length > HISTORY_TURN_LIMIT) throw new CandidateConversationContextError("CONVERSATION_HISTORY_LIMIT");
     return { turns: complete, total: complete.length };
   }
 
@@ -200,7 +199,7 @@
     return context;
   }
 
-  function compileContext({ session: rawSession, working_model: rawWorking, observation, draft = null, messages = [], actions = [], current_user_message: rawCurrent, personal_context = null, personal_history_blockers = [], max_serialized_bytes: maxBytes = DEFAULT_MAX_SERIALIZED_BYTES }) {
+  function compileContext({ session: rawSession, working_model: rawWorking, observation, draft = null, messages = [], actions = [], current_user_message: rawCurrent, personal_context = null, personal_history_blockers = [], read_history = false, max_serialized_bytes: maxBytes = DEFAULT_MAX_SERIALIZED_BYTES }) {
     const session = Persistence.validateSession(rawSession);
     const working = Truth.validateCandidateWorkingModel(rawWorking);
     const current = Persistence.validateMessage(rawCurrent);
@@ -210,7 +209,12 @@
     const focus = Conversation.validateFocus(observation.focus, working);
     const candidateData = compileCandidateData(working, focus, draft);
     const historySelection = completeHistory(messages, actions, current, focus, observation, personal_context, personal_history_blockers);
-    const history = historySelection.turns;
+    let history = historySelection.turns;
+    if (read_history) {
+      let start = history.length, used = 2;
+      while (start > 0 && used + byteSize(history[start - 1]) + 1 <= 64000) used += byteSize(history[--start]) + 1;
+      history = history.slice(start);
+    }
     const openUncertainties = focus.type === "CANDIDATE"
       ? candidateData.candidate_items.flatMap((item) => item.open_uncertainties.map((entry) => ({ item_id: item.item_id, ...entry })))
       : (focus.type === "ITEM_DRAFT" ? candidateData.draft_item : candidateData.current_item).open_uncertainties.map((entry) => ({ item_id: focus.item_id, ...entry }));
@@ -233,7 +237,7 @@
         candidate_item_count: (working.payload.items || []).length,
         focus_type: focus.type,
         compiler_version: personal_context ? "candidate-conversation-context-compiler-v3" : COMPILER_VERSION,
-        history_turn_limit: HISTORY_TURN_LIMIT,
+        context_byte_budget: maxBytes,
         trimmed_history_turn_count: Math.max(0, historySelection.total - history.length),
         trimmed_directory_item_count: 0,
       },
@@ -251,7 +255,7 @@
   }
 
   return Object.freeze({
-    CONTRACT_ID, COMPILER_VERSION, HISTORY_TURN_LIMIT, DEFAULT_MAX_SERIALIZED_BYTES,
+    CONTRACT_ID, COMPILER_VERSION, DEFAULT_MAX_SERIALIZED_BYTES,
     CandidateConversationContextError, canonicalItem, directoryItem, compileContext,
   });
 }));

@@ -1,3 +1,4 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -92,7 +93,7 @@ Gate.operationGate("candidate_import", localAuthority);
 Gate.operationGate("candidate_import", modelAuthority);
 assert.deepEqual(historicalRecord, historicalBefore);
 
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
 const candidateDetail = read("public/candidate-detail.html");
 const jobDetail = read("public/job-detail.html");
 const personalImport = read("public/personal-import.html");
@@ -139,7 +140,7 @@ assert.match(archiveFlow, /SourceInput\.persistDurableBundle/);
 assert.match(archiveFlow, /RawSource\.persistArchive/);
 assert.doesNotMatch(archiveFlow, /fetch\(|createRuntimeSnapshot|extraction_artifacts|context_proposals|context_revisions|proposalFor/);
 assert.doesNotMatch(pages, /\/api\/local-(?:ocr-capability|candidate-extract|candidate-image-ocr|candidate-structure|job-extract|job-image-ocr)/);
-const jobGate = pages.slice(pages.indexOf("function refreshJobImportGate"), pages.indexOf("function formatBytes"));
+const jobGate = extractPageFunction("refreshJobImportGate");
 assert.match(jobGate, /RuntimeGate\.readStoredRuntime\(\)/);
 assert.match(jobGate, /currentOperationGate\(modelMode \? jobImportOperation\(\) : "job_import"\)/);
 assert.match(jobGate, /byId\("job-file-input"\)\.disabled = jobProcessingInProgress;/);

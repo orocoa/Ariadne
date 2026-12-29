@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -5,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 const styles = resolveVICSS(fs.readFileSync(path.join(root, "public", "styles.css"), "utf8"));
 const detail = fs.readFileSync(path.join(root, "public", "candidate-detail.html"), "utf8");
 
@@ -26,7 +27,7 @@ assert.match(pages, /可以先保存原件/);
 assert.match(pages, /dataset\.candidateImportRuntime = mode === "local" \? "local" : modelReady \? "model-ready" : "model-unavailable"/);
 
 for (const field of ["candidate-edit-title", "candidate-edit-subtitle", "candidate-edit-time", "candidate-edit-summary", "candidate-edit-facts"]) assert.match(detail, new RegExp(`id="${field}"`));
-assert.match(pages, /persistUserEdit\(database, canonicalRevision, itemId, editedItem, \{ working_model: editedWorkingModel \}\)/);
+assert.match(pages, /CandidateCards\.saveCard\(database, \{ current_revision: canonicalRevision, item_id: itemId,[\s\S]*?item: editedItem, working_model: currentWorkingModel/);
 assert.match(pages, /上一版本仍保留/);
 assert.match(pages, /未晋升为已确认候选信息/);
 

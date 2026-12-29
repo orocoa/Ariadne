@@ -382,7 +382,8 @@ await Memory.write(invalidatedSource.db, 'personal_memory_proposals', bound); aw
 invalidatedSource.db.data.get('candidate_context_lifecycle').set('qa-source-removed', { lifecycle_id: 'qa-source-removed',
   context_id: related.lineage.context_id, item_id: 'qa-task-item-1', state: 'REMOVED', authority: 'AUTHORITATIVE_USER_DECISION' });
 const noRevival = await Task.buildContext({ database: invalidatedSource.db, request: invalidatedSource.request, domain: 'PERSONAL', workspace: WORKSPACE });
-assert(!noRevival.evidence.some(item => item.role === 'CONVERSATION_HUMAN_UNCONFIRMED' && item.content.text === PRIOR_HUMAN_CORRECTION), 'invalidated bound Candidate evidence cannot be restored through its old Human origin');
+assert(noRevival.evidence.some(item => item.role === 'PERSONAL_CORRECTION' && item.content.summary === PRIOR_HUMAN_CORRECTION), 'removing a card does not revoke a saved Human correction');
+assert(!noRevival.evidence.some(item => item.role === 'CANDIDATE_CONFIRMED' && item.manifest?.identity === related.identity), 'removed card evidence stays excluded');
 
 const numeric = await fixture({ numericSource: true });
 const numericFact = numeric.context.evidence[0].content.facts.find(item => item.label === 'Accepted numeric structured field');

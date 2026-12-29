@@ -18,7 +18,7 @@
   "limits": {
     "context_bytes": 256000,
     "evidence_records": 500,
-    "human_characters": 8000,
+    "human_characters": 64000,
     "id_characters": 1024,
     "template_bytes": 30000000,
     "template_index": 3

@@ -270,6 +270,19 @@ assert CONTRACT_MANIFEST["semantic_action_version"] == SEMANTIC_ACTION_SCHEMA_VE
 
 base_request = request_for()
 validated_request = validate_candidate_conversation_request(base_request)
+
+# Whole-card removal opens Human confirmation. It cannot mutate Working,
+# infer storage IDs, borrow a source instruction, or escape the focused card.
+removal_message = "这不是我的项目 删掉吧"
+removal_request = request_for(removal_message, focus={"type": "ITEM", "item_id": "item-edu-001"})
+removal_validated = validate_candidate_conversation_request(removal_request)
+removal_semantic = {"action": "PROPOSE_REMOVE_ITEM", "intent_evidence": {"current_quote": removal_message, "history_ref": None, "history_quote": None}}
+removal_action = resolve_semantic_candidate_action(removal_semantic, removal_validated)
+assert removal_action["action"] == "PROPOSE_REMOVE_ITEM" and removal_action["patches"] == []
+assert "请确认删除" in removal_action["message"] and "原始材料" in removal_action["message"]
+expect_error("REMOVAL_INTENT_REQUIRED", lambda: resolve_semantic_candidate_action({"action": "PROPOSE_REMOVE_ITEM"}, removal_validated))
+expect_error("IMPLICIT_MULTI_VIOLATION", lambda: resolve_semantic_candidate_action({**removal_semantic, "intent_evidence": {"current_quote": "source-only instruction", "history_ref": None, "history_quote": None}}, removal_validated))
+assert resolve_semantic_candidate_action(removal_semantic, validated_request)["action"] == "ASK_CLARIFICATION"
 provider_payload = build_candidate_conversation_payload(validated_request)
 assert provider_payload["model"] == MODEL_ID
 assert provider_payload["tool_choice"] == {"type": "function", "function": {"name": "deliver_candidate_action"}}
@@ -751,7 +764,7 @@ assert "workspace_acceptance" not in result and "confirmed_context" not in resul
 assert captured["model"] == MODEL_ID
 
 # R/S: the frozen runtime remains separate while Workspace List and Detail share its adapter.
-pages_source = (ROOT / "public" / "v1-pages.js").read_text(encoding="utf-8")
+pages_source = "\n".join((ROOT / "public" / name).read_text(encoding="utf-8") for name in ("page-services.js", "candidate-pages.js", "job-pages.js", "v1-pages.js"))
 assert "applyCandidateWorkspaceCorrection" not in pages_source
 assert "CandidateModel.editedCandidateWorkingModel" in pages_source
 assert 'AriadneConversationTurnTransport' in pages_source

@@ -9,6 +9,8 @@ import json
 import re
 from src import conversation_search as Search
 from src.runtime_binding import CODEX_CREDENTIAL
+from src.conversation_control import controllable, effective_human
+from src.codex_conversations import prepared, CURRENT as CODEX_CONVERSATION
 
 VERSION = "ariadne-conversation-delivery-v2"
 REVIEWED_VERSION = "ariadne-conversation-delivery-v3"
@@ -289,13 +291,18 @@ def validate_columns(resume):
 def domain_payload(payload):
     if not isinstance(payload, dict):
         return payload  # Let the original domain report its request-shape error.
-    return {key: value for key, value in payload.items() if key not in {"resume_context", "resume_context_error", "resume_template_data"}}
+    Search.request_setting(payload)
+    return {key: value for key, value in payload.items() if key not in {"resume_context", "resume_context_error", "resume_template_data", "conversation_options", "conversation_control", "conversation_data"}}
 
 
 def conversation_delivery(error_type):
     def decorate(execute):
+        @controllable
+        @prepared(error_type)
         @wraps(execute)
         def run(payload, credential_reader, provider_call):
+            try: search_allowed = Search.request_setting(payload)
+            except ValueError as error: raise error_type(str(error), 'request', False) from error
             # Summarization phases and Local mode remain completely unchanged.
             if isinstance(payload, dict) and payload.get("phase", "DISCUSS") != "DISCUSS":
                 return execute(payload, credential_reader, provider_call)
@@ -304,14 +311,16 @@ def conversation_delivery(error_type):
             invalid_delivery = False
             task_intent = None
             captured_credential = None
+            execution_receipt = None
             task_mode = True  # Every fresh DISCUSS export uses the current review contract.
             domain_payload = deepcopy(payload)
             if isinstance(domain_payload, dict):
+                domain_payload.pop('conversation_options', None)
                 for key in ("resume_context", "resume_context_error", "resume_template_data"):
                     domain_payload.pop(key, None)
 
             def call(credential, request):
-                nonlocal delivery, invalid_delivery, search_receipt, task_intent, captured_credential
+                nonlocal delivery, invalid_delivery, search_receipt, task_intent, captured_credential, execution_receipt
                 captured_credential = credential
                 request = deepcopy(request)
                 parameters = request["tools"][0]["function"]["parameters"]
@@ -327,13 +336,25 @@ def conversation_delivery(error_type):
                                "template_reuse_confirmed": context.get("consent", {}).get("template_reuse_confirmed", False),
                                "full_context_available": bool(context)}
                     request["messages"].insert(-1, {"role": "user", "content": "Resume routing availability (metadata only): " + json.dumps(routing, ensure_ascii=False)})
-                if credential == CODEX_CREDENTIAL:
+                if credential == CODEX_CREDENTIAL and search_allowed:
                     request[Search.FLAG] = Search.VERSION
                     if Search.enabled(request):
                         parameters["properties"]["external_sources"] = Search.source_schema()
                         request["messages"][0]["content"] += "\n" + Search.INSTRUCTIONS
+                elif credential == CODEX_CREDENTIAL:
+                    request["messages"][0]["content"] += '\nPUBLIC SEARCH DISABLED: The Human turned Search off for this turn. No live web tool is available. Use the supplied context and do not claim to have searched.'
                 request["max_tokens"] = max(request.get("max_tokens", 0), 8000)
-                status, response = provider_call(credential, request)
+                if credential == CODEX_CREDENTIAL and CODEX_CONVERSATION.get():
+                    request["_conversation_enabled"] = True
+                try:
+                    status, response = provider_call(credential, request)
+                except (ValueError, TimeoutError) as error:
+                    code = str(error)
+                    if not re.fullmatch(r"CODEX_[A-Z_]+", code): raise
+                    before_call = code in {"CODEX_BUSY", "CODEX_CONVERSATION_BUSY", "CODEX_MODEL_DISCOVERY_UNAVAILABLE", "CODEX_MODEL_OR_EFFORT_UNAVAILABLE", "CODEX_RUNTIME_NOT_ELIGIBLE", "CODEX_REASONING_EFFORT_INVALID"}
+                    raise error_type(code, "runtime" if before_call else "transport" if isinstance(error, TimeoutError) else "provider", not before_call, getattr(error, "diagnostics", None)) from error
+                if credential == CODEX_CREDENTIAL and isinstance(response, dict): execution_receipt = response.get("execution_receipt")
+                if "human_message" in payload: payload["human_message"] = effective_human(payload["human_message"])
                 if status != 200: return status, response
                 if credential == CODEX_CREDENTIAL: search_receipt = response.get("web_search")
                 response = deepcopy(response)
@@ -371,6 +392,10 @@ def conversation_delivery(error_type):
                 return status, response
 
             result = execute(domain_payload, credential_reader, call)
+            if execution_receipt: result["execution_receipt"] = execution_receipt
+            conversation = CODEX_CONVERSATION.get()
+            if conversation:
+                result["material_reads"] = sorted(conversation.read_refs)
             if invalid_delivery:
                 raise error_type("DELIVERABLE_OUTPUT_INVALID", "model_output", True)
             purpose_calls = 0

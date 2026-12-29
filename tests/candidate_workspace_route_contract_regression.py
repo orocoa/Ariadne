@@ -44,7 +44,7 @@ provider_fixture = {"mode": "valid"}
 def fake_deepseek_transport(_credential: str, provider_payload: dict, *, response_limit: int) -> tuple[int, dict]:
     """Accept the production provider payload without contacting any provider."""
     provider_calls.append({"model": provider_payload.get("model"), "message_count": len(provider_payload.get("messages") or [])})
-    assert "ariadne-semantic-candidate-action-v5" in provider_payload["messages"][0]["content"]
+    assert "ariadne-semantic-candidate-action-v6" in provider_payload["messages"][0]["content"]
     assert "final USER message is the current turn intent" in provider_payload["messages"][0]["content"]
     compiled_context = provider_payload["messages"][1]["content"]
     assert provider_payload["messages"][1] == original_scoped_message

@@ -74,7 +74,7 @@
   function createMessage(session, role, content, createdAt = nowIso()) {
     const checked = validateSession(session);
     if (!["USER", "ASSISTANT"].includes(role)) throw new JobConversationError("job_message_role_invalid");
-    const text = requiredText(content, "job_message_content_invalid", Manifest.limits.analysis_message);
+    const text = requiredText(content, "job_message_content_invalid", role === "USER" ? Manifest.limits.human_message : Manifest.limits.analysis_message);
     assertHumanCopySafe(text);
     return Object.freeze({
       contract_id: Manifest.conversation_message_version,
@@ -122,14 +122,16 @@
 
   function connectedHistory(messages) {
     const connected = [];
-    let pendingUser = null;
+    let pendingUsers = [];
     const ordered = (messages || []).filter((entry) => ["USER", "ASSISTANT"].includes(entry?.role))
       .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)));
     for (const entry of ordered) {
-      if (entry.role === "USER") pendingUser = entry;
-      else if (pendingUser) {
-        connected.push(pendingUser, entry);
-        pendingUser = null;
+      if (entry.role === "USER") {
+        if (entry.turn_id && pendingUsers[0]?.turn_id === entry.turn_id) pendingUsers.push(entry);
+        else pendingUsers = [entry];
+      } else if (pendingUsers.length && (!entry.turn_id || !pendingUsers[0].turn_id || entry.turn_id === pendingUsers[0].turn_id)) {
+        connected.push(...pendingUsers, entry);
+        pendingUsers = [];
       }
     }
     return connected;
@@ -147,7 +149,7 @@
     });
   }
 
-  function compileContext({ job_revision: jobRevision, job_subject: jobSubject, application, journal_entries: journalEntries = [], candidate_snapshot: candidateSnapshot, candidate_delta: candidateDelta, source_excerpt_manifest: sourceManifest, human_message: humanMessage, messages = [] }) {
+  function compileContext({ job_revision: jobRevision, job_subject: jobSubject, application, journal_entries: journalEntries = [], candidate_snapshot: candidateSnapshot, candidate_delta: candidateDelta, source_excerpt_manifest: sourceManifest, human_message: humanMessage, messages = [], read_history = false }) {
     const Delivery = globalThis.AriadneConversationOutput || (typeof module === "object" ? require("./conversation-output.js") : null);
     const Changes = globalThis.AriadneJobWorkspaceChanges || (typeof module === "object" ? require("./job-workspace-changes.js") : null);
     const subject = normalizedJobSubject(jobSubject || jobRevision);
@@ -159,18 +161,42 @@
     const eligible = messages.filter(entry => entry.role === "USER" && entry.conversation_id === createSession(subject.context_id).conversation_id
       && !(candidateSnapshot.personal_history_blockers || []).some(blocker => blocker.origin?.turn_id && blocker.origin.turn_id === entry.turn_id || blocker.origin?.message_id && blocker.origin.message_id === entry.message_id
         || blocker.human_quote && entry.created_at <= blocker.invalidated_at && entry.content.includes(blocker.human_quote)));
-    if (eligible.length > 500) throw new JobConversationError("CONVERSATION_HISTORY_LIMIT");
+    const assistants = new Map(), positions = new Map(), lastUsers = new Map();
+    messages.forEach((entry, index) => {
+      positions.set(entry, index);
+      if (entry.role === "ASSISTANT" && entry.turn_id) {
+        const key = JSON.stringify([entry.conversation_id, entry.turn_id]);
+        if (!assistants.has(key)) assistants.set(key, entry);
+      }
+    });
+    for (const user of eligible) if (user.turn_id) lastUsers.set(user.turn_id, user);
     const history = [];
     for (const user of eligible) {
       history.push({ role: "USER", content: user.content });
-      const next = user.turn_id ? messages.find(entry => entry.role === "ASSISTANT" && entry.turn_id === user.turn_id && entry.conversation_id === user.conversation_id) : messages[messages.indexOf(user) + 1];
-      const assistant = next?.role === "ASSISTANT" && next.conversation_id === user.conversation_id ? next : null;
+      const adjacent = messages[positions.get(user) + 1];
+      // Older persisted replies have no turn_id. Only their adjacent Human
+      // message may supply the connection; explicit other-turn IDs never do.
+      const next = user.turn_id
+        ? assistants.get(JSON.stringify([user.conversation_id, user.turn_id])) || (!adjacent?.turn_id ? adjacent : null)
+        : adjacent;
+      const lastUser = !user.turn_id || lastUsers.get(user.turn_id) === user;
+      const assistant = lastUser && next?.role === "ASSISTANT" && next.conversation_id === user.conversation_id ? next : null;
       if (assistant
         && (!(candidateSnapshot.memory_revision_count > 0 || assistant.candidate_fingerprint) || assistant.candidate_fingerprint === candidateSnapshot.aggregate_fingerprint)) {
         history.push({ role: "ASSISTANT", content: Delivery ? Delivery.historyText(assistant) : assistant.content });
       }
     }
-    if (PersonalContext.bytes(history) > 200000) throw new JobConversationError("CONVERSATION_HISTORY_LIMIT");
+    if (read_history) {
+      let start = history.length, used = 2;
+      while (start > 0) {
+        let first = start - 1;
+        while (first > 0 && history[first].role !== "USER") first--;
+        const cost = PersonalContext.bytes(history.slice(first, start));
+        if (used + cost > 64000) break;
+        used += cost; start = first;
+      }
+      history.splice(0, start);
+    } else if (PersonalContext.bytes(history) > 200000) throw new JobConversationError("CONVERSATION_HISTORY_LIMIT");
     const changes = []; let changeBytes = 0;
     for (const entry of candidateDelta.provider_view || []) {
       const value = (PersonalContext.bytes(entry) > 6000 || entry.previous_candidate?.item_type === "PERSONAL_MEMORY") ? { change_ref: entry.change_ref, change: entry.change, layer: entry.layer, details_omitted: true } : clone(entry);
@@ -211,6 +237,7 @@
       candidate_delta_coverage: { total: candidateDelta.provider_view.length, included: changes.length, complete: changes.length === candidateDelta.provider_view.length && !changes.some((entry) => entry.details_omitted) },
       source_excerpts: clone(sourceManifest.provider_view),
       source_status: sourceManifest.status,
+      ...(sourceManifest.coverage ? { source_coverage: clone(sourceManifest.coverage) } : {}),
       turn_scope: resolveJobDetailReferent(humanMessage, candidateSnapshot),
       capabilities: { realtime_web_search: "UNAVAILABLE" },
       response_contract: {

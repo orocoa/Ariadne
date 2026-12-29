@@ -267,6 +267,15 @@ missing_credential_calls = []
 expect("deepseek_key_not_configured", lambda: execute_job_conversation_request(request(), lambda: None, lambda *_args: missing_credential_calls.append(True)))
 assert missing_credential_calls == []
 
+covered = request()
+coverage = {"requested_sources": 2, "available_sources": 1, "included_sources": 1,
+            "unavailable_sources": 1, "omitted_sources": 0, "complete": False}
+covered["source_excerpt_manifest"]["coverage"] = coverage.copy()
+covered["compiled_context"]["source_coverage"] = coverage.copy()
+validate_job_conversation_request(covered)
+covered["compiled_context"]["source_coverage"]["complete"] = True
+expect("SOURCE_MANIFEST_INVALID", lambda: validate_job_conversation_request(covered))
+
 print(json.dumps({
     "job_runtime_contract": "pass",
     "provider_safe_payload": "pass",

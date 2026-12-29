@@ -180,7 +180,7 @@ class EventsTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         connection = http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=4)
         try:
-            with patch('src.product_application.codex_enabled',return_value=True):
+            with patch('src.product_application.codex_enabled',return_value=True), patch('src.codex_models.discover',return_value=[]):
                 body = json.dumps({"runtime_snapshot":{"provider":"codex","model":CODEX_MODEL}})
                 connection.request("POST","/api/candidate-model-structure",body,{"Content-Type":"application/json"})
                 self.assertTrue(entered.wait(2))

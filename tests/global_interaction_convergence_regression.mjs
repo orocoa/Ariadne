@@ -1,3 +1,4 @@
+import { readPageSource, extractPageFunction } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -67,19 +68,19 @@ assert.match(preparations[1].blocks[0].source_ref, /^job-source-2-block-/);
 assert(preparations.reduce((total, preparation) => total + preparation.blocks.length, 0) <= 48);
 assert(preparations.reduce((total, preparation) => total + preparation.character_count, 0) <= 48000);
 
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
+const navigation = read("public/page-navigation.js");
 const candidateImport = read("public/personal-import.html");
 const jobImport = read("public/jd-import.html");
 const candidateDetail = read("public/candidate-detail.html");
 const jobDetail = read("public/job-detail.html");
 const conversationUi = read("public/conversation-ui-domain.js");
 const conversationOutput = read("public/conversation-output.js");
-const memoryBridge = read("public/personal-memory-bridge.js");
 assert.equal((pages.match(/SourceInput\.bind\(/g) || []).length, 2);
-assert.equal((pages.match(/SourceInput\.renderBundlePreview\(/g) || []).length, 2);
+assert.equal((pages.match(/SourceInput\.renderBundlePreview\(/g) || []).length, 4, "selection and reset both update the shared preview");
 assert.equal((pages.match(/SourceInput\.persistDurableBundle\(/g) || []).length, 3);
 assert.equal((pages.match(/ProductShell\.createDetailEditController\(/g) || []).length, 2);
-assert.match(pages, /async function runCandidateProcessing\(\) \{ return archiveSelectedSources\("candidate"\); \}/);
+assert.match(extractPageFunction("runCandidateProcessing"), /archiveSelectedSources\(\{ sources, adapter: LocalCandidate/);
 assert.doesNotMatch(pages, /function installFileDropzone/);
 for (const html of [candidateImport, jobImport]) {
   assert.match(html, /source-input-domain\.js\?v=candidate-job-parity-v1/);
@@ -92,7 +93,7 @@ for (const html of [candidateImport, jobImport, candidateDetail, jobDetail]) {
 assert.match(candidateDetail, /candidate-workspace-conversation-runtime\.js\?v=understanding-consistency-20261014/);
 assert.match(pages, /async function submitCandidateDetailConversation/);
 // Detail submission must carry the current confirmed revision for legacy Working synchronization.
-assert.match(pages, /submit: \(\{ content, target \}\) => submitCandidateDetailConversation\(\{ sourceId: target\.sourceId, itemId: target\.itemId, canonicalRevision, content \}\)/);
+assert.match(pages, /submit: \(\{ content, target \}\) => submitCandidateDetailConversation\(\{ sourceId: target\.sourceId, itemId: target\.itemId, canonicalRevision, content, onRemoval: requestRemoval \}\)/);
 assert.match(pages, /form: byId\("candidate-conversation-form"\),[\s\S]*status: byId\("candidate-conversation-status"\)/);
 assert.match(pages, /boundedBundlePreparations/);
 assert.match(pages, /source_bundle: sourceBundle/);
@@ -105,9 +106,11 @@ assert.match(conversationUi, /insertBefore\(scroll, pane\.firstElementChild\)/);
 assert.match(conversationUi, /ariadne-conversation-execution-state/);
 assert.doesNotMatch(conversationOutput, /本轮处理耗时|完整回复校验后显示/);
 assert.doesNotMatch(read("public/conversation-output.css"), /v1-conversation-elapsed/);
-assert.match(memoryBridge, /ariadne-open-personal-supplement/);
-assert.match(pages, /let frameConversationActive = false/);
-assert.match(pages, /if \(!frameConversationActive\) \{[\s\S]*frame\.src = "about:blank"/);
+assert.doesNotMatch(pages, /AriadnePersonalMemoryBridge/);
+assert.doesNotMatch(navigation, /ariadne-open-personal-supplement|personalSupplementReturnUrl/);
+for (const html of [candidateImport, jobImport, candidateDetail, jobDetail]) assert.doesNotMatch(html, /personal-memory-bridge\.js/);
+assert.match(navigation, /let frameConversationActive = false/);
+assert.match(navigation, /if \(!frameConversationActive\) \{[\s\S]*frame\.src = "about:blank"/);
 assert.match(pages, /function renderJobConversationMessages\(messages, \{ include_pending_user: includePendingUser = true \}/);
 
 console.log(JSON.stringify({

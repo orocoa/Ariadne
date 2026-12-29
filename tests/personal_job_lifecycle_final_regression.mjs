@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (name) => fs.readFileSync(path.join(root, "public", name), "utf8");
-const pages = read("v1-pages.js");
+const pages = readPageSource();
 const styles = resolveVICSS(read("styles.css"));
 const candidateDetail = read("candidate-detail.html");
 const jobDetail = read("job-detail.html");
@@ -93,7 +94,7 @@ assert.doesNotMatch(candidateRemove, /Promise\.all\(related\.map/);
 
 for (const detail of [candidateDetail, jobDetail]) {
   const footer = detail.match(/<div class="v1-button-row v1-edit-actions" data-ariadne-edit-actions[^\n]+<\/div>/)[0];
-  assert.match(footer, detail === jobDetail ? /data-edit-preview[^>]*>保存<[^]*data-edit-cancel[^>]*>取消<[^]*data-edit-destructive[^>]*>删除</ : /data-edit-preview[^>]*>确认修改<[^]*data-edit-cancel[^>]*>取消<[^]*data-edit-destructive[^>]*>删除</);
+  assert.match(footer, /data-edit-preview[^>]*>预览修改<[^]*data-edit-cancel[^>]*>取消<[^]*data-edit-destructive[^>]*>删除</);
   assert.doesNotMatch(footer, /v1-primary-button|v1-tertiary-button/);
 }
 assert.match(styles, /\.v1-edit-actions \.v1-edit-text-action \{[^}]*background: transparent;[^}]*border: 0;[^}]*box-shadow: none;[^}]*color: #1f222a;[^}]*padding: 8px 0;[^}]*scale: 1;[^}]*transform: none/);

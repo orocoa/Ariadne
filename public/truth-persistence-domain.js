@@ -2,20 +2,22 @@
   const runtime = typeof module === "object" && module.exports
     ? require("./runtime-capabilities.js")
     : root.AriadneRuntimeExecution;
-  const api = factory(runtime);
+  const state = root.AriadneCandidateState || (typeof module === "object" && module.exports ? require("./candidate-state-domain.js") : null);
+  const api = factory(runtime, state);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadneTruthPersistence = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function createTruthPersistence(RuntimeExecution) {
+}(typeof globalThis !== "undefined" ? globalThis : this, function createTruthPersistence(RuntimeExecution, CandidateState) {
   "use strict";
 
   const CONTRACT_ID = "ariadne-truth-persistence-v1";
   const DB_NAME = "job-radar-local-first-v1";
-  const DB_VERSION = 20;
+  const DB_VERSION = 21;
   const STORE_SPECS = Object.freeze([
     Object.freeze({ name: "applications", keyPath: "job_context_id", lifecycle: "new" }),
     Object.freeze({ name: "job_journal_entries", keyPath: "entry_id", lifecycle: "new" }),
     Object.freeze({ name: "job_journal_images", keyPath: "image_id", lifecycle: "new" }),
     Object.freeze({ name: "job_followup_migrations", keyPath: "migration_id", lifecycle: "new" }),
+    Object.freeze({ name: "job_plan_revisions", keyPath: "plan_id", lifecycle: "new" }),
 
     Object.freeze({ name: "source_documents", keyPath: "source_document_id", lifecycle: "reused" }),
     Object.freeze({ name: "runtime_snapshots", keyPath: "snapshot_id", lifecycle: "new" }),
@@ -66,6 +68,7 @@
   const CANCEL_REASON = "USER_CANCELLED_UPLOAD";
   const APPEND_ONLY_STORES = Object.freeze([
     "resume_document_versions",
+    "job_plan_revisions",
     "runtime_snapshots",
     "extraction_artifacts",
     "context_review_decisions",
@@ -642,9 +645,7 @@
     return Object.freeze({ proposal: Object.freeze({ ...proposal, status: "ACCEPTED" }), review_decision: review, revision });
   }
 
-  function applyWorkspaceAcceptance(input) {
-    const workingModel = validateCandidateWorkingModel(input?.working_model);
-    const proposals = (input?.proposals || []).map(validateProposal);
+  function validateWorkspaceProposals(workingModel, proposals) {
     if (!proposals.length || proposals.length !== workingModel.proposal_ids.length) throw new TruthPersistenceError("workspace_acceptance_proposal_set_invalid");
     const proposalIds = new Set(proposals.map((proposal) => proposal.proposal_id));
     if (workingModel.proposal_ids.some((proposalId) => !proposalIds.has(proposalId))) throw new TruthPersistenceError("workspace_acceptance_proposal_set_invalid");
@@ -653,6 +654,11 @@
       || proposal.processing_run_id !== workingModel.processing_run_id || proposal.runtime_snapshot_id !== workingModel.runtime_snapshot_id)) {
       throw new TruthPersistenceError("workspace_acceptance_lineage_mismatch");
     }
+  }
+
+  function applyWorkspaceAcceptance(input) {
+    const workingModel = validateCandidateWorkingModel(input?.working_model);
+    validateWorkspaceProposals(workingModel, (input?.proposals || []).map(validateProposal));
     const current = input?.current_revision === null || input?.current_revision === undefined ? null : validateContextRevision(input.current_revision);
     const actualVersion = current?.version || 0;
     if (!Number.isInteger(input?.expected_revision_version) || input.expected_revision_version !== actualVersion) throw new TruthPersistenceError("context_version_conflict");
@@ -770,34 +776,166 @@
     });
   }
 
-  function persistCandidateWorkingModel(database, model) {
+  function persistCandidateWorkingModel(database, model, { current_revision = null, item_id = null } = {}) {
     const workingModel = validateCandidateWorkingModel(model);
+    const revision = current_revision ? validateContextRevision(current_revision) : null;
+    if (Boolean(revision) !== Boolean(item_id) || (revision && (revision.context_type !== "CANDIDATE"
+      || !revision.provenance.source_document_ids.includes(workingModel.source_document_id)
+      || !revision.payload.items.some(item => item.item_id === item_id)
+      || !workingModel.payload.items.some(item => item.item_id === item_id)))) {
+      throw new TruthPersistenceError("candidate_working_confirmation_guard_invalid");
+    }
     return new Promise((resolve, reject) => {
-      const transaction = database.transaction("candidate_working_models", "readwrite");
-      let contractError = null;
-      const store = transaction.objectStore("candidate_working_models");
-      const request = store.getAll();
-      request.onsuccess = () => {
-        try {
-          const models = (request.result || []).map(validateCandidateWorkingModel).filter((entry) => entry.source_document_id === workingModel.source_document_id).sort((left, right) => right.version - left.version);
-          const head = models[0] || null;
-          const expectedVersion = (head?.version || 0) + 1;
-          const expectedPreviousId = head?.working_model_id || null;
-          if (workingModel.version !== expectedVersion || workingModel.previous_working_model_id !== expectedPreviousId) throw new TruthPersistenceError("candidate_working_model_stale");
-          store.add(clone(workingModel));
-        } catch (error) {
-          contractError = error;
-          transaction.abort();
-        }
-      };
-      request.onerror = () => { contractError = new TruthPersistenceError("candidate_working_model_read_failed"); transaction.abort(); };
+      const stores = ["candidate_working_models", ...(revision ? ["candidate_context_revisions", "candidate_context_lifecycle"] : [])];
+      const transaction = database.transaction(revision ? stores : stores[0], "readwrite");
+      const records = {};
+      let contractError = null, pending = stores.length;
+      const abortWith = error => { if (!contractError) { contractError = error; transaction.abort(); } };
+      for (const name of stores) {
+        const request = transaction.objectStore(name).getAll();
+        request.onsuccess = () => {
+          records[name] = request.result || [];
+          if (--pending || contractError) return;
+          try {
+            const head = latestWorkingModel(records.candidate_working_models.map(validateCandidateWorkingModel), workingModel.source_document_id);
+            if (workingModel.version !== (head?.version || 0) + 1 || workingModel.previous_working_model_id !== (head?.working_model_id || null)) throw new TruthPersistenceError("candidate_working_model_stale");
+            if (revision) {
+              const confirmed = records.candidate_context_revisions.filter(entry => entry.context_id === revision.context_id).sort((a, b) => b.version - a.version)[0];
+              if (confirmed?.revision_id !== revision.revision_id || confirmed.version !== revision.version) throw new TruthPersistenceError("context_version_conflict");
+              if (records.candidate_context_lifecycle.some(entry => entry.context_id === revision.context_id && entry.item_id === item_id
+                && entry.state === "REMOVED" && entry.authority === AUTHORITY.lifecycle)) throw new TruthPersistenceError("candidate_item_already_removed");
+            }
+            transaction.objectStore("candidate_working_models").add(clone(workingModel));
+          } catch (error) { abortWith(error); }
+        };
+        request.onerror = () => abortWith(new TruthPersistenceError("candidate_working_model_read_failed"));
+      }
       transaction.oncomplete = () => resolve(workingModel);
       transaction.onerror = () => reject(contractError || transaction.error || new TruthPersistenceError("candidate_working_model_persistence_failed"));
       transaction.onabort = () => reject(contractError || transaction.error || new TruthPersistenceError("candidate_working_model_persistence_aborted"));
     });
   }
 
-  function persistReviewOutcome(database, outcome) {
+  function readRecords(database, store) {
+    return new Promise((resolve, reject) => {
+      const request = database.transaction(store, "readonly").objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new TruthPersistenceError("persistence_read_failed"));
+    });
+  }
+
+  function latestVersion(records, field, key) {
+    return records.reduce((head, entry) => entry[field] === key && (!head || entry.version > head.version) ? entry : head, null);
+  }
+
+  function latestWorkingModel(models, sourceId) {
+    return latestVersion(models, "source_document_id", sourceId);
+  }
+
+  function assertRevisionBase(revision, records) {
+    const head = latestVersion(records, "context_id", revision.context_id);
+    if (revision.version !== (head?.version || 0) + 1 || revision.previous_revision_id !== (head?.revision_id || null)) {
+      throw new TruthPersistenceError("context_version_conflict");
+    }
+  }
+
+  async function nextCandidateWorkingModel(current, payload, lineage, createdAt) {
+    const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(payload)));
+    const fingerprint = `sha256:${[...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("")}`;
+    const version = (current?.version || 0) + 1;
+    return validateCandidateWorkingModel({
+      contract_id: "ariadne-candidate-working-model-v1", ...lineage,
+      working_model_id: `${lineage.source_document_id}-working-v${version}-${fingerprint.slice(7, 19)}`,
+      version, previous_working_model_id: current?.working_model_id || null, fingerprint, created_at: createdAt,
+      payload, authority: AUTHORITY.working,
+    });
+  }
+
+  // One projection for every confirmed-card reader and writer. A later local
+  // draft is retained on reads; an explicit save replaces only reviewed items.
+  async function synchronizeCandidateWorkingModel(currentModel, confirmedRevision, itemIds, sourceId, createdAt, force = false, acceptedProposalIds = null) {
+    const revision = validateContextRevision(confirmedRevision);
+    const current = currentModel ? validateCandidateWorkingModel(currentModel) : null;
+    if (revision.context_type !== "CANDIDATE" || !revision.provenance.source_document_ids.includes(sourceId)
+      || (current && current.source_document_id !== sourceId)) throw new TruthPersistenceError("candidate_confirmed_working_source_mismatch");
+    const items = clone(current?.payload.items || []);
+    let changed = false;
+    for (const itemId of itemIds) {
+      const confirmed = revision.payload.items.find(item => item.item_id === itemId);
+      if (!confirmed) throw new TruthPersistenceError("candidate_confirmed_working_item_missing");
+      const index = items.findIndex(item => item.item_id === itemId), existing = items[index];
+      const provenance = existing?.working_provenance;
+      if (!force && CandidateState.sameContent(existing, confirmed)
+        && CandidateState.same(existing.grounding_refs || [], confirmed.grounding_refs || [])) continue;
+      if (!force && existing && (provenance?.confirmed_revision_id === revision.revision_id
+        || (provenance?.updated_at && provenance.updated_at > revision.created_at))) continue;
+      const item = { ...clone(confirmed), content_origin: "USER_CONFIRMED", review_status: "CONFIRMED",
+        confidence: confirmed.confidence || "unknown", warnings: clone(confirmed.warnings || []),
+        uncertainties: clone(confirmed.uncertainties || []), dedupe_state: confirmed.dedupe_state || "unique",
+        item_subtype: confirmed.item_subtype || { PROJECT: "project", EDUCATION: "education", WORK_EXPERIENCE: "work_experience" }[confirmed.item_type] || "custom_section",
+        working_provenance: { support_relation: "USER_CONFIRMED", updated_at: revision.created_at,
+          confirmed_revision_id: revision.revision_id, context_id: revision.context_id, paths: ["/items"] } };
+      if (existing && canonicalJson(existing) === canonicalJson(item)) continue;
+      if (index < 0) items.push(item); else items[index] = item;
+      changed = true;
+    }
+    if (!changed) return current;
+    const proposalIds = current?.proposal_ids || (revision.confirmed_from_proposal_id ? [revision.confirmed_from_proposal_id] : acceptedProposalIds);
+    if (!proposalIds?.length) throw new TruthPersistenceError("candidate_confirmed_working_lineage_missing");
+    return nextCandidateWorkingModel(current, { ...clone(current?.payload || {}), contract_id: "ariadne-candidate-working-payload-v1",
+      material_type: current?.payload.material_type || revision.payload.candidate_material_type || revision.payload.material_type || "other", items }, {
+      source_document_id: sourceId, processing_run_id: current?.processing_run_id || revision.provenance.processing_run_id,
+      runtime_snapshot_id: current?.runtime_snapshot_id || revision.provenance.runtime_snapshot_id, proposal_ids: proposalIds,
+    }, createdAt);
+  }
+
+  // All guards must see the same state as the writes. Keep this synchronous
+  // inside the last IndexedDB read callback, including on the file adapter.
+  function commitReview(database, reads, writeStores, failurePrefix, write) {
+    return new Promise((resolve, reject) => {
+      const stores = [...new Set([...Object.keys(reads), ...writeStores])];
+      const transaction = database.transaction(stores, "readwrite");
+      const records = {};
+      let pending = Object.keys(reads).length, failure, result;
+      const abort = error => {
+        if (failure) return;
+        failure = error;
+        transaction.abort();
+      };
+      for (const [name, [errorCode, key]] of Object.entries(reads)) {
+        const store = transaction.objectStore(name);
+        const request = key === undefined ? store.getAll() : store.get(key);
+        request.onsuccess = () => {
+          records[name] = request.result;
+          if (--pending || failure) return;
+          try { result = write(transaction, records); }
+          catch (error) { abort(error); }
+        };
+        request.onerror = () => abort(new TruthPersistenceError(errorCode));
+      }
+      transaction.oncomplete = () => resolve(Object.freeze(result));
+      transaction.onerror = () => reject(failure || transaction.error || new TruthPersistenceError(failurePrefix + "_failed"));
+      transaction.onabort = () => reject(failure || transaction.error || new TruthPersistenceError(failurePrefix + "_aborted"));
+    });
+  }
+
+  async function candidateReviewInputs(database, revision, itemIds) {
+    const sourceIds = revision.provenance.source_document_ids;
+    const needPrevious = !itemIds && revision.previous_revision_id;
+    if (database.readScope) {
+      const where = sourceIds.length === 1 ? { source_document_id: sourceIds[0] } : {};
+      return database.readScope({
+        candidate_working_models: { where, latest: true },
+        ...(needPrevious ? { candidate_context_revisions: { keys: [revision.previous_revision_id] } } : {}),
+      });
+    }
+    return {
+      candidate_working_models: await readRecords(database, "candidate_working_models"),
+      ...(needPrevious ? { candidate_context_revisions: await readRecords(database, "candidate_context_revisions") } : {}),
+    };
+  }
+
+  async function persistReviewOutcome(database, outcome, { existing_review = false, item_ids = null, expected_working_model = null, job_review_base = null } = {}) {
     const proposal = validateProposal(outcome?.proposal);
     const review = validateReviewDecision(outcome?.review_decision);
     const revision = outcome?.revision === null ? null : validateContextRevision(outcome?.revision);
@@ -812,64 +950,69 @@
     } else if (review.decision !== "REJECT" || proposal.status !== "REJECTED") {
       throw new TruthPersistenceError("rejected_outcome_status_invalid");
     }
-    const revisionStore = revision?.context_type === "CANDIDATE" ? "candidate_context_revisions" : "job_context_revisions";
-    const storeNames = ["context_proposals", "context_review_decisions", ...(revision ? [revisionStore] : [])];
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction(storeNames, "readwrite");
-      let contractError = null;
-      let persistedProposalReady = false;
-      let revisionHeadReady = revision === null;
-      let writeStarted = false;
-      const writeOutcome = () => {
-        if (writeStarted || !persistedProposalReady || !revisionHeadReady) return;
-        writeStarted = true;
-        transaction.objectStore("context_proposals").put(clone(proposal));
-        transaction.objectStore("context_review_decisions").add(clone(review));
-        if (revision) transaction.objectStore(revisionStore).add(clone(revision));
-      };
-      const abortWith = (error) => {
-        if (contractError) return;
-        contractError = error;
-        transaction.abort();
-      };
-      const proposalRequest = transaction.objectStore("context_proposals").get(proposal.proposal_id);
-      proposalRequest.onsuccess = () => {
-        try {
-          if (!proposalRequest.result) throw new TruthPersistenceError("proposal_not_persisted");
-          const persistedProposal = validateProposal(proposalRequest.result);
-          if (persistedProposal.status !== "AWAITING_REVIEW") throw new TruthPersistenceError("proposal_not_reviewable");
-          if (persistedProposal.processing_run_id !== proposal.processing_run_id || persistedProposal.runtime_snapshot_id !== proposal.runtime_snapshot_id) {
-            throw new TruthPersistenceError("proposal_persistence_linkage_mismatch");
-          }
-          persistedProposalReady = true;
-          writeOutcome();
-        } catch (error) {
-          abortWith(error instanceof TruthPersistenceError ? error : new TruthPersistenceError("persisted_proposal_invalid"));
-        }
-      };
-      proposalRequest.onerror = () => abortWith(new TruthPersistenceError("proposal_persistence_read_failed"));
-      if (revision) {
-        const request = transaction.objectStore(revisionStore).getAll();
-        request.onsuccess = () => {
-          const current = (request.result || [])
-            .filter((item) => item?.context_id === revision.context_id)
-            .sort((left, right) => Number(right.version || 0) - Number(left.version || 0))[0] || null;
-          const currentVersion = Number(current?.version || 0);
-          const currentRevisionId = current?.revision_id || null;
-          if (revision.version !== currentVersion + 1 || revision.previous_revision_id !== currentRevisionId) {
-            abortWith(new TruthPersistenceError("context_version_conflict"));
-            return;
-          }
-          revisionHeadReady = true;
-          writeOutcome();
-        };
-        request.onerror = () => abortWith(new TruthPersistenceError("context_revision_read_failed"));
-      } else {
-        writeOutcome();
+    const candidate = revision?.context_type === "CANDIDATE";
+    if (existing_review && (!candidate || !revision.previous_revision_id || review.decision !== "EDIT_AND_CONFIRM")) throw new TruthPersistenceError("candidate_existing_review_invalid");
+    let workingModels = [], changedIds = [];
+    if (candidate) {
+      const { candidate_working_models: models, candidate_context_revisions: revisions = [] } = await candidateReviewInputs(database, revision, item_ids);
+      const previous = revisions.find(entry => entry?.revision_id === revision.previous_revision_id);
+      changedIds = item_ids || revision.payload.items.filter(item => canonicalJson(item) !== canonicalJson(previous?.payload.items.find(old => old.item_id === item.item_id) || null)).map(item => item.item_id);
+      const sourceIds = revision.provenance.source_document_ids;
+      const heads = sourceIds.map(sourceId => latestWorkingModel(models, sourceId)).filter(Boolean);
+      if (!heads.length) heads.push(null);
+      const missing = changedIds.filter(itemId => !heads.some(head => head?.payload.items.some(item => item.item_id === itemId)));
+      for (const head of heads) {
+        const ids = [...new Set([...(head ? changedIds.filter(itemId => head.payload.items.some(item => item.item_id === itemId)) : []), ...(head === heads[0] ? missing : [])])];
+        if (!ids.length) continue;
+        const projected = await synchronizeCandidateWorkingModel(head, revision, ids, head?.source_document_id || sourceIds[0], revision.created_at, true);
+        if (projected.working_model_id !== head?.working_model_id) workingModels.push(projected);
       }
-      transaction.oncomplete = () => resolve(Object.freeze({ proposal, review_decision: review, revision }));
-      transaction.onerror = () => reject(transaction.error || new TruthPersistenceError("persistence_review_write_failed"));
-      transaction.onabort = () => reject(contractError || transaction.error || new TruthPersistenceError("persistence_review_write_aborted"));
+    }
+    const revisionStore = candidate ? "candidate_context_revisions" : "job_context_revisions";
+    const reads = { context_proposals: ["proposal_persistence_read_failed", proposal.proposal_id] };
+    if (revision) reads[revisionStore] = ["context_revision_read_failed"];
+    if (candidate) {
+      reads.candidate_working_models = ["candidate_working_model_read_failed"];
+      reads.candidate_context_lifecycle = ["candidate_lifecycle_read_failed"];
+    } else if (revision) reads.job_context_lifecycle = ["job_lifecycle_read_failed"];
+
+    return commitReview(database, reads, ["context_review_decisions"], "persistence_review_write", (transaction, records) => {
+      if (!records.context_proposals) throw new TruthPersistenceError("proposal_not_persisted");
+      const persisted = validateProposal(records.context_proposals);
+      if (persisted.status !== "AWAITING_REVIEW" && !(existing_review && persisted.status === "ACCEPTED")) {
+        throw new TruthPersistenceError("proposal_not_reviewable");
+      }
+      if (canonicalJson({ ...persisted, status: proposal.status }) !== canonicalJson(proposal)) {
+        throw new TruthPersistenceError("proposal_persistence_linkage_mismatch");
+      }
+      if (revision) assertRevisionBase(revision, records[revisionStore]);
+      if (candidate) {
+        const models = records.candidate_working_models;
+        if (expected_working_model) {
+          const head = latestWorkingModel(models, expected_working_model.source_document_id);
+          if ((head?.working_model_id || null) !== expected_working_model.working_model_id) throw new TruthPersistenceError("candidate_working_model_stale");
+        }
+        for (const model of workingModels) {
+          const head = latestWorkingModel(models, model.source_document_id);
+          if (model.previous_working_model_id !== (head?.working_model_id || null) || model.version !== (head?.version || 0) + 1) throw new TruthPersistenceError("candidate_working_model_stale");
+        }
+        if (records.candidate_context_lifecycle.some(entry => entry.context_id === revision.context_id && changedIds.includes(entry.item_id)
+          && entry.state === "REMOVED")) throw new TruthPersistenceError("candidate_item_already_removed");
+      } else if (revision) {
+        const lifecycle = records.job_context_lifecycle;
+        if (lifecycle.some(entry => entry.context_id === revision.context_id && entry.state === "REMOVED")) throw new TruthPersistenceError("job_context_already_removed");
+        // Another tab can confirm the same bundle under a different context
+        // while this tab is preparing a first revision.
+        if (job_review_base && (job_review_base(records.job_context_revisions, lifecycle, proposal.source_document_ids)?.revision_id || null) !== revision.previous_revision_id) {
+          throw new TruthPersistenceError("context_version_conflict");
+        }
+      }
+
+      if (!existing_review) transaction.objectStore("context_proposals").put(clone(proposal));
+      transaction.objectStore("context_review_decisions").add(clone(review));
+      if (revision) transaction.objectStore(revisionStore).add(clone(revision));
+      workingModels.forEach(model => transaction.objectStore("candidate_working_models").add(clone(model)));
+      return { proposal, review_decision: review, revision, working_models: workingModels };
     });
   }
 
@@ -888,53 +1031,25 @@
       || canonicalJson(revision.provenance) !== canonicalJson({ source_document_ids: [workingModel.source_document_id], processing_run_id: workingModel.processing_run_id, runtime_snapshot_id: workingModel.runtime_snapshot_id })) {
       throw new TruthPersistenceError("workspace_acceptance_outcome_linkage_mismatch");
     }
-    const storeNames = ["context_proposals", "candidate_working_models", "candidate_workspace_acceptances", "candidate_context_revisions"];
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction(storeNames, "readwrite");
-      let contractError = null;
-      let workingReady = false;
-      let proposalsReady = false;
-      let revisionReady = false;
-      let writeStarted = false;
-      const abortWith = (error) => { if (!contractError) contractError = error; transaction.abort(); };
-      const writeWhenReady = () => {
-        if (writeStarted || !workingReady || !proposalsReady || !revisionReady) return;
-        writeStarted = true;
-        transaction.objectStore("candidate_workspace_acceptances").add(clone(acceptance));
-        transaction.objectStore("candidate_context_revisions").add(clone(revision));
-      };
-      const workingRequest = transaction.objectStore("candidate_working_models").getAll();
-      workingRequest.onsuccess = () => {
-        try {
-          const models = (workingRequest.result || []).map(validateCandidateWorkingModel).filter((model) => model.source_document_id === workingModel.source_document_id).sort((a, b) => b.version - a.version);
-          const head = models[0];
-          if (!head || head.working_model_id !== workingModel.working_model_id || head.version !== workingModel.version || head.fingerprint !== workingModel.fingerprint) throw new TruthPersistenceError("candidate_working_model_stale");
-          workingReady = true;
-          writeWhenReady();
-        } catch (error) { abortWith(error); }
-      };
-      workingRequest.onerror = () => abortWith(new TruthPersistenceError("candidate_working_model_read_failed"));
-      const proposalRequest = transaction.objectStore("context_proposals").getAll();
-      proposalRequest.onsuccess = () => {
-        try {
-          const persisted = new Map((proposalRequest.result || []).map((proposal) => [proposal.proposal_id, validateProposal(proposal)]));
-          if (acceptance.proposal_ids.some((proposalId) => !persisted.has(proposalId))) throw new TruthPersistenceError("workspace_acceptance_proposal_not_persisted");
-          proposalsReady = true;
-          writeWhenReady();
-        } catch (error) { abortWith(error); }
-      };
-      proposalRequest.onerror = () => abortWith(new TruthPersistenceError("workspace_acceptance_proposal_read_failed"));
-      const revisionRequest = transaction.objectStore("candidate_context_revisions").getAll();
-      revisionRequest.onsuccess = () => {
-        const current = (revisionRequest.result || []).map(validateContextRevision).filter((item) => item.context_id === revision.context_id).sort((a, b) => b.version - a.version)[0] || null;
-        if (revision.version !== (current?.version || 0) + 1 || revision.previous_revision_id !== (current?.revision_id || null)) return abortWith(new TruthPersistenceError("context_version_conflict"));
-        revisionReady = true;
-        writeWhenReady();
-      };
-      revisionRequest.onerror = () => abortWith(new TruthPersistenceError("context_revision_read_failed"));
-      transaction.oncomplete = () => resolve(Object.freeze({ working_model: workingModel, workspace_acceptance: acceptance, revision }));
-      transaction.onerror = () => reject(contractError || transaction.error || new TruthPersistenceError("persistence_workspace_acceptance_failed"));
-      transaction.onabort = () => reject(contractError || transaction.error || new TruthPersistenceError("persistence_workspace_acceptance_aborted"));
+    return commitReview(database, {
+      candidate_working_models: ["candidate_working_model_read_failed"],
+      context_proposals: ["workspace_acceptance_proposal_read_failed"],
+      candidate_context_revisions: ["context_revision_read_failed"],
+      candidate_context_lifecycle: ["candidate_lifecycle_read_failed"],
+    }, ["candidate_workspace_acceptances"], "persistence_workspace_acceptance", (transaction, records) => {
+      const head = latestWorkingModel(records.candidate_working_models.map(validateCandidateWorkingModel), workingModel.source_document_id);
+      if (!head || canonicalJson(head) !== canonicalJson(workingModel)) throw new TruthPersistenceError("candidate_working_model_stale");
+      const persisted = new Map(records.context_proposals.map(proposal => [proposal.proposal_id, proposal]));
+      if (acceptance.proposal_ids.some(proposalId => !persisted.has(proposalId))) throw new TruthPersistenceError("workspace_acceptance_proposal_not_persisted");
+      validateWorkspaceProposals(workingModel, acceptance.proposal_ids.map(proposalId => validateProposal(persisted.get(proposalId))));
+      assertRevisionBase(revision, records.candidate_context_revisions.map(validateContextRevision));
+      const removed = CandidateState.removedKeys(records.candidate_context_lifecycle);
+      if (revision.payload.items.some(item => removed.has(CandidateState.itemKey(revision.context_id, item.item_id)))) {
+        throw new TruthPersistenceError("candidate_item_already_removed");
+      }
+      transaction.objectStore("candidate_workspace_acceptances").add(clone(acceptance));
+      transaction.objectStore("candidate_context_revisions").add(clone(revision));
+      return { working_model: workingModel, workspace_acceptance: acceptance, revision };
     });
   }
 
@@ -983,6 +1098,8 @@
     persistRecord,
     persistCandidateWorkingModel,
     persistReviewOutcome,
+    synchronizeCandidateWorkingModel,
+    nextCandidateWorkingModel,
     persistWorkspaceAcceptance,
   });
 }));

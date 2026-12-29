@@ -1,7 +1,7 @@
 .v1-job-stage-select { min-height: var(--vi-target-comfort); border: 1px solid var(--vi-line); border-radius: var(--vi-radius-pill); background: var(--vi-surface); color: var(--vi-text-secondary); padding: var(--vi-space-8) var(--vi-space-16); font: var(--vi-text-caption)/1.65 var(--vi-font-ui); cursor: pointer; }
 .v1-job-stage-select:focus-visible { outline: 2px solid var(--vi-focus); outline-offset: 2px; }
 .v1-job-tracked-card { position: relative; display: flex; min-width: 0; }
-.v1-job-tracked-card > .v1-candidate-card { flex: 1; height: auto; }
+.v1-job-tracked-card > .v1-candidate-card { flex: 1; height: var(--vi-library-job-height); }
 .v1-job-tracked-card > .v1-candidate-card:hover { transform: none; }
 .v1-job-tracked-card.has-source-link > .v1-candidate-card { padding-bottom: calc(var(--vi-space-24) + 42px); }
 .v1-job-source-link { position: absolute; z-index: 2; left: var(--vi-space-24); right: var(--vi-space-24); bottom: var(--vi-space-24); display: flex; align-items: baseline; gap: var(--vi-space-8); min-width: 0; color: var(--vi-text-secondary); font: var(--vi-text-caption)/1.5 var(--vi-font-ui); text-decoration: none; }

@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import app
+from src import model_http
 from src.codex_runtime import call_codex, CodexTimeoutError, execution_timeout
 from src.runtime_binding import CODEX_CREDENTIAL, CODEX_MODEL, CODEX_PROTOCOL, adapter_for
 from src.model_settings import envelope
@@ -79,6 +80,7 @@ for image_count, override, should_timeout in [(25, None, False), (1, None, True)
             return value
 
     with patch.dict(os.environ, {"ARIADNE_CODEX_ENABLED": "1"}), \
+         patch("src.codex_models.assert_available"), \
          patch("src.codex_app_server.subprocess.Popen", Child), \
          patch("src.codex_app_server.Channel", Protocol), \
          patch("src.codex_app_server.time.monotonic", side_effect=lambda: clock[0]), \
@@ -122,7 +124,7 @@ try:
     response = fixture["response"](model=CODEX_MODEL)
     with patch.dict(os.environ, {"ARIADNE_CODEX_ENABLED": "1"}), \
          patch.object(app, "CANDIDATE_MODEL_EXECUTIONS", CandidateModelExecutionRegistry()), \
-         patch.object(app, "render_complete_pdf_pages", return_value=pages), \
+         patch.object(model_http, "render_complete_pdf_pages", return_value=pages), \
          patch.object(app, "read_deepseek_key", side_effect=AssertionError("Codex must not read API keys")), \
          patch.object(app, "call_ariadne_model", side_effect=[CodexTimeoutError(900, 25), (200, response)]) as provider:
         status, result = post()

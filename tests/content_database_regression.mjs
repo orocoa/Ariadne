@@ -155,6 +155,66 @@ try {
   const evil = await fetch("/api/workspace", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://other.example" }, body: JSON.stringify({ action: "status", workspace, database: name }) });
   assert.equal(evil.status, 403);
   await evil.json();
+  // Dedicated unsent drafts retain exact originals and retry a lost response
+  // without rewriting the confirmed workspace HEAD/history.
+  const draftName = 'ariadne-composer-drafts-v1', draftSchema = contract.databases[draftName];
+  const draftKey = 'synthetic-draft', legacyDraft = { draft_id: draftKey, authority: 'UNSENT_USER_DRAFT', draft: { text: 'old words' }, queue: [] };
+  assert.equal((await call({action:'commit',workspace,database:draftName,expected:{drafts:null},writes:[{store:'drafts',operation:'add',value:legacyDraft}],initialize:true,transaction_id:'d'.repeat(32)})).status,200);
+  const draftDb = Database.connection(workspace,draftName,draftSchema), draftHead = await fs.readFile(path.join(root,workspace,'HEAD.json'));
+  assert.deepEqual(await draftDb.getDraft(draftKey),{revision:0,record:legacyDraft});
+  let lost = true, draftIds = [];
+  globalThis.fetch = async (url,options) => {
+    const payload = options?.body && JSON.parse(options.body);
+    const response = await localFetch(new URL(url,base),options);
+    if(payload?.action === 'draft_put') {
+      draftIds.push(payload.transaction_id);
+      assert(!options.body.includes('base64'),'autosaves send staged attachment references');
+      if(lost) { lost=false; await response.json(); throw Error('synthetic lost success response'); }
+    }
+    return response;
+  };
+  const draft = {...legacyDraft,draft:{text:'exact new words\n ',files:[file],options:{web_search:true}},queue:[{text:'paused queued message'}]};
+  assert.deepEqual(await draftDb.putDraft(draftKey,draft,0),{revision:1});
+  assert.equal(draftIds.length,2); assert.equal(draftIds[0],draftIds[1]);
+  const recovered = await draftDb.getDraft(draftKey);
+  assert.equal(recovered.record.draft.text,draft.draft.text);
+  assert.deepEqual(recovered.record.draft.options,{web_search:true});
+  assert.equal(await recovered.record.draft.files[0].text(),await file.text());
+  await assert.rejects(draftDb.putDraft(draftKey,legacyDraft,0),error=>error.code==='WORKSPACE_VERSION_CONFLICT');
+  assert.deepEqual(await fs.readFile(path.join(root,workspace,'HEAD.json')),draftHead);
+  const scoped = await db.readScope({demo_candidate_items:{keys:[record.item_id,'missing']}});
+  assert.equal(scoped.demo_candidate_items.length,1);
+  // Card repositories use the real scoped-read / point-read / batch-read
+  // APIs too, not just the in-memory transaction fixture.
+  const Cards=require("../public/local-candidate-review-domain.js"), Personal=require("../public/personal-candidate-card-domain.js");
+  const cardSource='source-http-card', at='2026-11-11T05:00:00Z';
+  const items=['a','b'].map(itemId=>({item_id:'http-card-'+itemId,item_type:'PROJECT',item_subtype:'project',title:itemId,summary:itemId,
+    facts:[],grounding_refs:[{source_document_id:cardSource,location:'fixture',excerpt_or_reference:'synthetic'}],warnings:[],uncertainties:[]}));
+  const proposal=Truth.validateProposal({contract_id:'ariadne-context-proposal-v1',proposal_id:'http-card-proposal',proposal_type:'CANDIDATE_CONTEXT',source_document_ids:[cardSource],processing_run_id:'http-card-run',runtime_snapshot_id:'http-card-snapshot',status:'AWAITING_REVIEW',created_at:at,
+    payload:{contract_id:'ariadne-model-candidate-proposal-payload-v1',items},grounding_refs:items[0].grounding_refs,warnings:[],uncertainties:[],authority:Truth.AUTHORITY.proposal});
+  await Truth.persistRecord(db,'context_proposals',proposal);
+  const lineage={source_document_id:cardSource,processing_run_id:proposal.processing_run_id,runtime_snapshot_id:proposal.runtime_snapshot_id,proposal_ids:[proposal.proposal_id]};
+  const working=await Truth.nextCandidateWorkingModel(null,{contract_id:'ariadne-candidate-working-payload-v1',material_type:'other',items},lineage,at);
+  await Truth.persistCandidateWorkingModel(db,working);
+  const accepted=Truth.applyWorkspaceAcceptance({working_model:working,proposals:[proposal],current_revision:null,expected_revision_version:0,context_id:'http-card-context',acceptance_id:'http-card-acceptance',revision_id:'http-card-revision',accepted_at:at});
+  await Truth.persistWorkspaceAcceptance(db,accepted);
+  const gap=await Truth.nextCandidateWorkingModel(working,{...working.payload,items:[items[1]]},lineage,at);
+  await Truth.persistCandidateWorkingModel(db,gap);
+  const cardActions=[];
+  globalThis.fetch=(url,options)=>{const request=options?.body&&JSON.parse(options.body);if(request?.action)cardActions.push(request.action);return localFetch(new URL(url,base),options);};
+  const repaired=await Cards.readCard(db,accepted.revision,items[0].item_id,cardSource);
+  const manual=await Cards.saveCard(db,{current_revision:accepted.revision,item_id:items[0].item_id,item:{...items[0],summary:'manual'},working_model:repaired});
+  assert(cardActions.includes('read_scope')&&cardActions.includes('batch_get'),'card repair/save use scoped snapshots and keyed proposal reads');
+  const globalProposal={...proposal,proposal_id:'http-global-proposal',payload:{contract_id:Personal.PAYLOAD_CONTRACT,operation:'UPDATE',
+    target:{context_id:manual.revision.context_id,revision_id:manual.revision.revision_id,version:manual.revision.version,item_id:items[0].item_id},items:[{...items[0],summary:'global'}]}};
+  await Truth.persistRecord(db,'context_proposals',globalProposal);
+  cardActions.length=0;
+  const globalSave=await Personal.decide(db,globalProposal.proposal_id,'SAVE');
+  assert(cardActions.includes('get'),'personal proposal lookup reads one record');
+  const afterGlobal=await Cards.readCard(db,globalSave.revision,items[0].item_id,cardSource);
+  assert.equal(afterGlobal.payload.items.find(item=>item.item_id===items[0].item_id).summary,'global');
+  assert.equal(globalSave.revision.payload.items.find(item=>item.item_id===items[1].item_id).summary,'b','another card is unchanged through both saves');
+  draftDb.close();
   db.close(); assert.throws(() => db.transaction("source_documents"), /CLOSED/);
   console.log("PASS content repository: real HTTP/disk, scope, Markdown, native-style errors, rollback, conflicts, nested original files");
 } catch (error) {

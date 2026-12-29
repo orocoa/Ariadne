@@ -58,6 +58,7 @@
       "job_journal_entries": "entry_id",
       "job_journal_images": "image_id",
       "job_followup_migrations": "migration_id",
+      "job_plan_revisions": "plan_id",
       "resume_tasks": "task_id",
       "resume_document_versions": "version_id"
     },
@@ -70,9 +71,35 @@
     },
     "ariadne-conversation-attachments-v1": {
       "turns": "request_id"
+    },
+    "ariadne-composer-drafts-v1": {
+      "drafts": "draft_id"
     }
   },
+  "query_indexes": {
+    "job_plan_revisions": { "job_context_id": "job_context_id", "version": "version" },
+    "applications": { "job_context_id": "job_context_id" },
+    "job_journal_entries": { "job_context_id": "job_context_id" },
+    "job_journal_images": { "job_context_id": "job_context_id" },
+    "conversation_messages": { "conversation_id": "conversation_id" },
+    "conversation_turn_executions": { "conversation_id": "conversation_id" },
+    "candidate_actions": { "conversation_id": "conversation_id" },
+    "job_conversation_messages": { "conversation_id": "conversation_id" },
+    "job_turn_executions": { "conversation_id": "conversation_id" },
+    "job_analyses": { "conversation_id": "conversation_id", "job_context_id": "job_observation.context_id", "candidate_fingerprint": "candidate_observation.aggregate_fingerprint" },
+    "extraction_artifacts": { "source_document_id": "source_document_id" },
+    "candidate_working_models": { "source_document_id": "source_document_id", "version": "version" },
+    "resume_tasks": { "conversation_id": "scope.conversation_id" },
+    "resume_document_versions": { "conversation_id": "scope.conversation_id", "task_id": "task_id" },
+    "candidate_context_revisions": { "context_id": "context_id", "version": "version" },
+    "candidate_context_lifecycle": { "context_id": "context_id" },
+    "personal_memory_revisions": { "memory_id": "memory_id", "version": "version" },
+    "job_context_revisions": { "context_id": "context_id", "version": "version" },
+    "candidate_workspace_acceptances": { "source_document_id": "source_document_id" },
+    "job_context_lifecycle": { "context_id": "context_id" }
+  },
   "markdown_stores": [
+    "job_plan_revisions",
     "job_journal_entries",
     "jobs",
     "candidates",
@@ -106,5 +133,12 @@
     "job_overview_snapshots",
     "demo_candidate_items",
     "demo_job_contexts"
-  ]
+  ],
+  "head_indexes": {
+    "job_plan_revisions": { "group": "job_context_id", "version": "version" },
+    "candidate_context_revisions": { "group": "context_id", "version": "version" },
+    "candidate_working_models": { "group": "source_document_id", "version": "version" },
+    "personal_memory_revisions": { "group": "memory_id", "version": "version" },
+    "job_context_revisions": { "group": "context_id", "version": "version" }
+  }
 }

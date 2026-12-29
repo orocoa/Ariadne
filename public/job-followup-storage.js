@@ -39,7 +39,7 @@
     const nextApplication = A.next(application, { stage: application.draftStage ?? application.stage, note: application.draftNote, outcome: application.draftOutcome }, application.revision);
     entries.forEach(entry => { J.validate(entry); if (entry.job_context_id !== jobId) throw Error("求职记录不属于当前职位。"); });
     if (new Set(entries.map(entry => entry.entry_id)).size !== entries.length) throw Error("求职记录重复，请重新打开后修改。");
-    const baseline = changeProposal ? currentRevision.payload : currentJob;
+    const baseline = currentRevision?.payload || currentJob;
     const changed = ["title", "company", "location", "summary", "requirements"].some(key => JSON.stringify(edits[key]) !== JSON.stringify(baseline[key]));
     let outcome = null, demo = null;
     if (changed && currentRevision) {

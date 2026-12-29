@@ -10,7 +10,7 @@
     if (!response.ok) throw Error("无法读取可用模型，请检查本地服务或连接。");
     const result = await response.json();
     if (root.AriadneProduct?.kind === "skill" && result.settings_catalog) Settings.refreshCodex(result.settings_catalog);
-    return { entries: Selection.eligibleModels(result.models, operation), unavailable: result.unavailable_models || [], note: result.effort_note || "", verification: result.verification };
+    return { entries: Selection.eligibleModels(result.models, operation), unavailable: result.unavailable_models || [], verification: result.verification };
   }
   function mount(form, operation) {
     const field = form.querySelector(".v1-composer-field");
@@ -19,15 +19,16 @@
     const trigger = document.createElement("button");
     trigger.type = "button"; trigger.className = "v1-model-trigger";
     trigger.setAttribute("aria-label", "选择模型与推理强度"); trigger.setAttribute("aria-expanded", "false");
-    trigger.setAttribute("aria-haspopup", "menu");
-    field.insertBefore(trigger, field.querySelector('button[type="submit"]'));
+    trigger.setAttribute("aria-haspopup", "dialog");
+    const tools = field.querySelector('.v1-composer-tools') || field;
+    tools.insertBefore(trigger, tools.querySelector('button[type="submit"]'));
     const panel = document.createElement("div");
-    panel.className = "v1-model-panel"; panel.setAttribute("popover", "auto"); panel.setAttribute("role", "menu");
+    panel.className = "v1-model-panel"; panel.setAttribute("popover", "auto"); panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "选择模型"); panel.tabIndex = -1;
     const prefix = form.id + "-model";
     panel.id = prefix;
     trigger.setAttribute("aria-controls", prefix);
-    panel.innerHTML = `<h3>选择模型</h3><div data-model-options role="group"></div><p>${root.AriadneProduct?.kind === "skill" ? "由 Ariadne Skill 使用本机 Codex。对话可按需搜索公开网页，查询词会发送至搜索服务；网页信息只作外部参考，不写入个人经历。" : '切换模型服务请前往<a href="/index.html">连接设置</a>。'}</p><p data-model-error role="status"></p>`;
+    panel.innerHTML = `<div data-model-options></div>${root.AriadneProduct?.kind === "skill" ? "" : '<p>切换模型服务请前往<a href="/index.html">连接设置</a>。</p>'}<p data-model-error role="status"></p>`;
     document.body.append(panel);
     const choices = panel.querySelector("[data-model-options]"), error = panel.querySelector("[data-model-error]");
     let openedRevision, openedScope, original, saving = false, opening = 0, poll = null;
@@ -35,9 +36,13 @@
     const busy = () => form.getAttribute("aria-busy") === "true" || saving;
     const render = () => {
       const runtime = Selection.resolve(operation, scope());
-      trigger.textContent = Settings.label(runtime, true);
+      if (form.classList.contains('has-multimode-composer')) {
+        let label = trigger.querySelector('.v1-composer-model-label');
+        if (!label) { label = document.createElement('span'); label.className = 'v1-composer-model-label'; trigger.replaceChildren(label); }
+        label.textContent = Settings.label(runtime, true);
+      } else trigger.textContent = Settings.label(runtime, true);
       trigger.setAttribute("aria-label", `选择模型与推理强度：${Settings.label(runtime, true)}`);
-      trigger.title = `${Settings.label(runtime)} · ${Selection.hasOverride(scope()) ? "此对话设置" : "继承默认设置"}`;
+      trigger.title = `${Settings.label(runtime, true)} · ${root.AriadneProduct?.kind === "skill" ? "所有对话使用此设置" : Selection.hasOverride(scope()) ? "此对话设置" : "继承默认设置"}`;
       trigger.disabled = busy();
       if (panel.matches(":popover-open") && (busy() || openedRevision !== Selection.version() || openedScope !== scope())) panel.hidePopover();
     };
@@ -58,7 +63,7 @@
       try {
         if (original.mode !== "model") throw Error("当前处于 Local 模式。请先在连接设置选择模型。");
         if (!openedScope) throw Error("请先打开一份资料或职位。");
-        let { entries, unavailable, note, verification } = await models(operation);
+        let { entries, unavailable, verification } = await models(operation);
         if (ticket !== opening || !panel.matches(":popover-open") || busy()) return;
         error.textContent = "";
         let selected = entries.find(entry => entry.model_id === original.model);
@@ -73,7 +78,7 @@
             if (!live()) return;
             const selectedId = selected?.model_id;
             const focused = choices.contains(document.activeElement) ? document.activeElement.textContent : null;
-            ({ entries, unavailable, note, verification } = result);
+            ({ entries, unavailable, verification } = result);
             selected = entries.find(entry => entry.model_id === selectedId);
             draw(); position();
             if (focused) [...choices.querySelectorAll('button:not(:disabled)')].find(button => button.textContent === focused)?.focus({ preventScroll: true });
@@ -98,34 +103,32 @@
           choices.replaceChildren();
           error.textContent = selected ? "" : "当前模型不可用，请重新选择。";
           const heading = text => { const node = document.createElement("h3"); node.textContent = text; choices.append(node); };
-          const option = (text, checked, choose, data = {}, parent = choices) => {
-            const button = document.createElement("button"); button.type = "button"; button.dataset.modelChoice = "";
-            Object.assign(button.dataset, data); button.setAttribute("role", "menuitemradio"); button.setAttribute("aria-checked", String(checked));
-            button.textContent = text; button.onclick = choose; parent.append(button); return button;
+          const picker = (label, attribute) => {
+            const field = document.createElement("label"), caption = document.createElement("span"), select = document.createElement("select");
+            field.className = "v1-model-field"; caption.textContent = label; select.setAttribute(attribute, "");
+            field.append(caption, select); choices.append(field); return select;
           };
-          const modelGroup = document.createElement("div"); modelGroup.setAttribute("role", "group"); modelGroup.setAttribute("aria-label", "模型"); choices.append(modelGroup);
-          for (const entry of entries) {
-            option(Settings.descriptor(entry.provider_id, entry.model_id).short_label, entry === selected, () => {
-              selected = entry; draw(); choices.querySelector(`[data-model-id="${CSS.escape(entry.model_id)}"]`)?.focus(); position();
-            }, { modelId: entry.model_id }, modelGroup);
-          }
+          const model = picker("模型", "data-model-picker");
+          if (!selected) { const empty = new Option("选择模型", ""); empty.disabled = true; empty.selected = true; model.append(empty); }
+          for (const entry of entries) model.append(new Option(Settings.descriptor(entry.provider_id, entry.model_id).short_label, entry.model_id, false, entry === selected));
+          model.onchange = () => {
+            selected = entries.find(entry => entry.model_id === model.value); draw();
+            choices.querySelector("[data-model-picker]")?.focus({ preventScroll: true }); position();
+          };
           const item = selected && Settings.descriptor(selected.provider_id, selected.model_id), spec = item?.parameters.reasoning_effort;
           if (spec) {
             if (!spec.options.some(option => option.value === effort)) effort = spec.default;
-            heading("推理强度");
-            const effortGroup = document.createElement("div"); effortGroup.className = "v1-model-efforts"; effortGroup.setAttribute("role", "group"); effortGroup.setAttribute("aria-label", "推理强度"); choices.append(effortGroup);
-            for (const value of spec.options) option(value.label, value.value === effort, () => {
-              effort = value.value; draw(); choices.querySelector(`[data-effort="${CSS.escape(effort)}"]`)?.focus();
-            }, { effort: value.value }, effortGroup);
+            const reasoning = picker("推理强度", "data-effort-picker");
+            for (const value of spec.options) reasoning.append(new Option(value.label, value.value, false, value.value === effort));
+            reasoning.onchange = () => { effort = reasoning.value; };
           }
-          if (note) { const hint = document.createElement("p"); hint.textContent = note; choices.append(hint); }
           if (unavailable.length) {
             heading("其他模型");
             for (const entry of unavailable) {
               const hint = document.createElement("p"); hint.textContent = `${entry.display_name} · ${entry.reason}`; choices.append(hint);
               if (entry.can_retry) {
-                const retry = option(`重新验证 ${entry.display_name}`, false, () => changeVerification({ retry: entry.model }));
-                retry.setAttribute("role", "menuitem"); retry.removeAttribute("aria-checked"); retry.disabled = changingVerification;
+                const retry = document.createElement("button"); retry.type = "button"; retry.textContent = `重新验证 ${entry.display_name}`;
+                retry.onclick = () => changeVerification({ retry: entry.model }); retry.disabled = changingVerification; choices.append(retry);
               }
             }
           }
@@ -142,21 +145,18 @@
         };
         draw(); position();
         if (verification?.active) poll = setTimeout(reload, 2000);
-        (choices.querySelector('[aria-checked="true"]') || choices.querySelector("button"))?.focus({ preventScroll: true });
+        (choices.querySelector("select") || choices.querySelector("button"))?.focus({ preventScroll: true });
       } catch (err) {
         if (ticket === opening && panel.matches(":popover-open")) { error.textContent = err.message; position(); panel.focus(); }
       }
     };
-    panel.addEventListener("keydown", event => {
-      const buttons = [...choices.querySelectorAll("button:not(:disabled)")];
-      if (event.key === "Tab") { panel.hidePopover(); trigger.focus(); return; }
-      if (!buttons.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const index = buttons.indexOf(document.activeElement);
-      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-        : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next].focus();
-    });
+    // Also cover the short loading interval before focus enters the menu.
+    // Escape dismisses this popover, without closing its workspace/overlay.
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !panel.matches(":popover-open")) return;
+      event.preventDefault(); event.stopPropagation();
+      panel.hidePopover(); trigger.focus({ preventScroll: true });
+    }, true);
     panel.addEventListener("toggle", event => {
       trigger.setAttribute("aria-expanded", String(event.newState === "open"));
       if (event.newState === "closed") {
@@ -171,13 +171,13 @@
       try {
         if (busy() || scope() !== openedScope) throw Error("当前对话已变化，请重新打开模型菜单。");
         saving = true;
-        for (const button of choices.querySelectorAll("button")) button.disabled = true;
+        for (const button of choices.querySelectorAll("button, select")) button.disabled = true;
         await Selection.update({ scope: openedScope, runtime, expectedRevision: openedRevision });
         panel.hidePopover();
       } catch (err) { error.textContent = err.message; position(); }
       finally {
         saving = false;
-        for (const button of choices.querySelectorAll("button")) button.disabled = false;
+        for (const button of choices.querySelectorAll("button, select")) button.disabled = false;
         render();
       }
     }
@@ -185,7 +185,7 @@
     Gate.subscribe(render); render();
   }
   document.addEventListener("DOMContentLoaded", () => {
-    const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "/conversation-model-selector.css?v=model-effort-2"; document.head.append(link);
+    const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "/conversation-model-selector.css?v=native-picker-3"; document.head.append(link);
     for (const [id, operation] of Object.entries(FORMS)) { const form = document.getElementById(id); if (form) mount(form, operation); }
   }, { once: true });
 }(globalThis));

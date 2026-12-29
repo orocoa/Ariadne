@@ -6,12 +6,14 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=hands-1" sizes="180x180" />
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <script src="/i18n.js?v=understanding-consistency-20261014"></script>
+    <script src="/i18n.js?v=understanding-consistency-20261014&amp;composer-control=20261110&amp;upload=20261111&amp;native-drop=20261111&amp;plan=20261229"></script>
     <title>Ariadne · 添加个人材料</title>
-    <link rel="stylesheet" href="/styles.css?v=candidate-job-parity-v1&amp;vi=1&amp;composer=4&amp;loading-center=1&amp;wave=1&amp;archive=1">
-    <link rel="stylesheet" href="/personal-understanding.css">
+    <link rel="stylesheet" href="/styles.css?v=candidate-job-parity-v1&amp;vi=1&amp;composer=4&amp;loading-center=1&amp;wave=1&amp;archive=1&amp;conversation-polish=20261110&amp;upload=20261111&amp;layout=20261111&amp;conversation=20261111">
+    <link rel="stylesheet" href="/personal-understanding.css?conversation=20261111">
     <link rel="stylesheet" href="/candidate-clarifications.css">
     <link rel="stylesheet" href="/wave-physics-loader.css?v=2">
+    <link rel="stylesheet" href="/conversation-activity.css?v=status-smooth-20261110" data-conversation-activity>
+    <link rel="stylesheet" href="/conversation-feedback.css?v=status-smooth-20261110" data-turn-feedback>
   </head>
   <body class="v1-body" data-v1-page="personal-import">
     <main class="v1-page-shell v1-import-shell">
@@ -42,15 +44,16 @@
             <select id="saved-candidate-source-select" class="runtime-selector v1-saved-source-trigger"><option value="">选择已保存的原件</option></select>
           </section>
           <section id="personal-upload-source" class="v1-file-picker">
-            <button id="personal-dropzone" class="v1-file-dropzone" type="button" aria-controls="personal-file-input">
+            <button id="personal-dropzone" tabindex="-1" aria-hidden="true" class="v1-file-dropzone" type="button" aria-controls="personal-file-input">
               <span>点击上传文件或直接拖拽文件至此</span>
             </button>
-            <input id="personal-file-input" class="v1-file-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,image/png,image/jpeg">
+            <input id="personal-file-input" aria-label="点击上传文件或直接拖拽文件至此" class="v1-file-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,image/png,image/jpeg">
           </section>
           <section id="personal-file-preview" class="v1-file-preview hidden" aria-label="已选择的来源">
             <ol id="personal-source-preview-list" class="v1-source-preview-list"></ol>
             <button id="replace-personal-file" type="button">添加来源</button>
           </section>
+          <p id="personal-page-message" class="v1-inline-message" aria-live="polite"></p>
           <section id="personal-processing" class="v1-processing v1-processing-indicator hidden" aria-live="polite"></section>
           <button id="start-personal-processing" class="v1-primary-button v1-sheet-primary" type="button" disabled>保存原件</button>
           <button id="save-personal-source" class="v1-tertiary-button hidden" type="button">只保存原件，稍后分析</button>
@@ -86,7 +89,7 @@
               </div>
               <footer class="v1-workspace-content-footer"><p id="candidate-workspace-save-status" aria-live="polite"></p><button id="candidate-workspace-save" class="v1-primary-button" type="button" disabled>保存到个人资料</button></footer>
             </section>
-            <aside class="v1-ariadne-pane" data-entry-confirmation="visit" aria-labelledby="candidate-understanding-title">
+            <aside class="v1-ariadne-pane" data-entry-confirmation="workspace" aria-labelledby="candidate-understanding-title">
               <header class="v1-workspace-pane-header"><div><h2 id="candidate-understanding-title">Ariadne AI</h2><p id="candidate-understanding-provider"></p></div></header>
               <div id="candidate-workspace-history" class="v1-workspace-history" tabindex="0" aria-live="polite">
                 <ol id="candidate-understanding-events" class="v1-understanding-events"></ol>
@@ -97,7 +100,7 @@
               <form id="candidate-workspace-composer" class="v1-conversation-form v1-workspace-composer">
                 <label class="sr-only" for="candidate-workspace-message">告诉 Ariadne 哪里需要调整</label>
                 <div class="v1-composer-field"><textarea id="candidate-workspace-message" placeholder="直接说想了解什么，或哪里需要修改"></textarea></div>
-                <button type="submit" aria-label="发送修改请求">发送</button>
+                <button type="submit" aria-label="发送修改请求"></button>
               </form>
             </aside>
           </div>
@@ -107,7 +110,6 @@
         <div class="v1-review-heading"><p class="v1-field-label">待人工审核</p><h2 id="candidate-review-heading">本地候选信息提案</h2><p>这些内容来自本地确定规则，尚未成为已确认候选信息。</p></div>
         <div id="candidate-review-list"></div>
       </section>
-      <p id="personal-page-message" class="v1-inline-message" aria-live="polite"></p>
     </main>
     <section id="completed-source-sheet" class="v1-bottom-sheet v1-completed-source-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="completed-source-title">
       <div class="v1-sheet-backdrop" aria-hidden="true"></div>
@@ -156,53 +158,60 @@
       <p id="candidate-card-title-required-copy">标题必须填写。</p>
       <button id="candidate-card-title-required-confirm" class="v1-dialog-dismiss" type="button">确认</button>
     </dialog>
-    <script src="/conversation-output.js?v=6"></script>
-    <link rel="stylesheet" href="/content-find.css?v=continuity-search-1">
-    <script src="/content-find.js?v=continuity-search-1"></script>
-    <script src="/product-config.js"></script>
-    <script src="/product-shell.js"></script>
-    <script src="/product-transport.js"></script>
-    <script src="/model-settings-catalog-data.js"></script><script src="/model-settings.js"></script><script src="/runtime-selection-state.js?v=resume-task-1"></script>
-    <script src="/runtime-capabilities.js?v=candidate-model-runtime-v1"></script>
-    <script src="/runtime-capability-gate.js?v=candidate-model-runtime-v1"></script>
-    <script src="/workspace-storage-contract.js"></script>
-    <script src="/content-document.js?v=1"></script>
-    <script src="/content-browser-storage.js?v=1"></script>
-    <script src="/content-database.js?v=2"></script>
-    <script src="/truth-persistence-domain.js?v=candidate-workspace-authority-v1&amp;storage=1&amp;resume-stage=1"></script>
-    <script src="/raw-source-storage-domain.js?v=understanding-consistency-20261014"></script>
-    <script src="/source-input-domain.js?v=candidate-job-parity-v1"></script>
-    <script src="/wave-physics-loader.js?v=1"></script><script src="/processing-indicator-domain.js?v=ui-contract-addendum-v5&amp;wave=1&amp;archive=1"></script>
-    <script src="/model-import-lifecycle-domain.js?v=job-model-import-v1"></script>
-    <script src="/product-shell-domain.js?v=shared-product-shell-v4"></script>
-    <script src="/model-workspace-ui-domain.js?v=product-convergence-v2"></script>
-    <script src="/candidate-context-domain.js?v=model-e2e-stabilization-v1"></script>
-    <script src="/candidate-model-runtime-domain.js?v=candidate-workspace-authority-v1"></script>
-    <script src="/local-context-lifecycle-domain.js?v=lifecycle-final-v1"></script>
-    <script src="/local-candidate-extraction-domain.js?v=raw-archive-1"></script>
-    <script src="/local-candidate-proposal-domain.js?v=personal-lifecycle-v1"></script>
-    <script src="/local-candidate-review-domain.js?v=computer-use-e2e-v2&amp;storage=1"></script>
-    <script src="/candidate-conversation-contract-manifest.js?v=candidate-conversation-resolution-v1"></script>
-    <script src="/candidate-conversation-domain.js?v=candidate-conversation-resolution-v1"></script>
-    <script src="/candidate-conversation-persistence-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1"></script>
-    <script src="/candidate-conversation-context-compiler.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/candidate-workspace-conversation-runtime.js?v=understanding-consistency-20261014&amp;resume-stage=1"></script>
-    <script src="/conversation-ui-domain.js?v=chat-history-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-    <script src="/v1-demo-domain.js?v=v1-motion-33&amp;storage=1&amp;resume-stage=1"></script>
-    <script src="/floating-window.js?v=v1-motion-33"></script>
-    <script src="/personal-memory-domain.js?storage=1"></script>
-    <script src="/personal-memory-bridge.js"></script>
-    <script src="/candidate-clarifications.js"></script>
-    <script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-    <script src="/conversation-model-selector.js?v=model-effort-2"></script>
-    <script src="/conversation-attachments.js?v=resume-task-1"></script>
-    <script src="/personal-context-domain.js?resume=1&amp;v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/job-intelligence-contract-manifest.js"></script>
-    <script src="/personal-understanding-contract.js"></script>
-    <script src="/job-candidate-context-domain.js?resume=1&amp;v=understanding-consistency-20261014"></script>
-    <script src="/resume-task-contract.js"></script>
-    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/resume-task-support.js?v=1&amp;continuity=1"></script>
-    <script src="/conversation-turn-transport.js?v=resume-task-1"></script>
+    <script src="/conversation-output.js?v=rareui-20261018&amp;composer-control=20261110"></script>
+    <script src="/product-config.js?composer-control=20261110"></script>
+    <script src="/product-shell.js?composer-control=20261110"></script>
+    <script src="/product-transport.js?composer-control=20261110"></script>
+    <script src="/model-settings-catalog-data.js?composer-control=20261110"></script><script src="/model-settings.js?composer-control=20261110"></script><script src="/runtime-selection-state.js?v=consent-once-20261110&amp;composer-control=20261110"></script>
+    <script src="/runtime-capabilities.js?v=candidate-model-runtime-v1&amp;composer-control=20261110"></script>
+    <script src="/runtime-capability-gate.js?v=candidate-model-runtime-v1&amp;composer-control=20261110&amp;card-actions=20261111"></script>
+    <script src="/workspace-storage-contract.js?composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/content-document.js?v=1&amp;composer-control=20261110"></script>
+    <script src="/content-browser-storage.js?v=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/content-database.js?v=2&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/current-records-repository.js?v=card-state-1"></script>
+    <script src="/candidate-state-domain.js?v=card-state-1"></script>
+    <script src="/truth-persistence-domain.js?v=candidate-workspace-authority-v1&amp;storage=1&amp;resume-stage=1&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/raw-source-storage-domain.js?v=understanding-consistency-20261014&amp;composer-control=20261110&amp;native-drop=20261111&amp;review=20261229"></script>
+    <script src="/source-input-domain.js?v=candidate-job-parity-v1&amp;composer-control=20261110&amp;upload=20261111&amp;native-drop=20261111&amp;review=20261229"></script>
+    <script src="/wave-physics-loader.js?v=1&amp;composer-control=20261110"></script><script src="/processing-indicator-domain.js?v=ui-contract-addendum-v5&amp;wave=1&amp;archive=1&amp;composer-control=20261110"></script>
+    <script src="/model-import-lifecycle-domain.js?v=job-model-import-v1&amp;composer-control=20261110"></script>
+    <script src="/product-shell-domain.js?v=shared-product-shell-v4&amp;composer-control=20261110&amp;layout=20261111&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/model-workspace-ui-domain.js?v=product-convergence-v2&amp;composer-control=20261110"></script>
+    <script src="/candidate-context-domain.js?v=model-e2e-stabilization-v1&amp;composer-control=20261110"></script>
+    <script src="/card-edit-domain.js?v=1"></script>
+    <script src="/candidate-model-runtime-domain.js?v=candidate-workspace-authority-v1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/local-context-lifecycle-domain.js?v=lifecycle-final-v1&amp;composer-control=20261110"></script>
+    <script src="/local-candidate-extraction-domain.js?v=raw-archive-1&amp;composer-control=20261110&amp;native-drop=20261111"></script>
+    <script src="/local-candidate-proposal-domain.js?v=personal-lifecycle-v1&amp;composer-control=20261110"></script>
+    <script src="/candidate-card-repository.js?v=card-state-1&amp;review=20261229"></script>
+    <script src="/local-candidate-review-domain.js?v=computer-use-e2e-v2&amp;storage=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/candidate-conversation-contract-manifest.js?v=candidate-conversation-resolution-v1&amp;composer-control=20261110&amp;card-actions=20261111"></script>
+    <script src="/candidate-conversation-domain.js?v=candidate-conversation-resolution-v1&amp;composer-control=20261110&amp;card-actions=20261111"></script>
+    <script src="/candidate-conversation-persistence-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;composer-control=20261110"></script>
+    <script src="/candidate-conversation-context-compiler.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110&amp;files=20261111"></script>
+    <script src="/candidate-workspace-conversation-runtime.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;composer-control=20261110&amp;files=20261111&amp;card-actions=20261111"></script>
+    <script src="/conversation-activity.js?v=status-smooth-20261110&amp;composer-control=20261110"></script>
+    <script src="/composer-draft-store.js?v=steer-20261110&amp;composer-control=20261110"></script>
+    <script src="/conversation-control.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;conversation=20261111&amp;review=20261229"></script>
+    <script src="/conversation-ui-domain.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;layout=20261111&amp;card-actions=20261111&amp;review=20261229"></script>
+    <script src="/v1-demo-domain.js?v=v1-motion-33&amp;storage=1&amp;resume-stage=1&amp;composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/floating-window.js?v=v1-motion-33&amp;composer-control=20261110"></script>
+    <script src="/personal-memory-domain.js?storage=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/candidate-clarifications.js?composer-control=20261110"></script>
+    <script src="/page-navigation.js?v=refactor-20261110&amp;conversation=20261111"></script>
+    <script src="/page-services.js?v=architecture-1&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/candidate-pages.js?v=architecture-1&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1&amp;composer-control=20261110&amp;refactor=20261110&amp;upload=20261111&amp;conversation=20261111&amp;native-drop=20261111&amp;files=20261111&amp;card-actions=20261111&amp;review=20261229"></script>
+    <script src="/conversation-model-selector.js?v=model-effort-2&amp;composer-control=20261110"></script>
+    <script src="/conversation-attachments.js?v=steer-20261110&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/personal-context-domain.js?resume=1&amp;v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110&amp;files=20261111"></script>
+    <script src="/job-intelligence-contract-manifest.js?composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/personal-understanding-contract.js?composer-control=20261110"></script>
+    <script src="/job-candidate-context-domain.js?resume=1&amp;v=understanding-consistency-20261014&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/resume-task-contract.js?composer-control=20261110"></script>
+    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/resume-task-support.js?v=1&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/conversation-turn-transport.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;card-actions=20261111&amp;review=20261229"></script>
   </body>
 </html>

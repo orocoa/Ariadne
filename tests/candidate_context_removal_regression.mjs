@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -94,7 +95,8 @@ const removedInput = {
 const preservedInput = structuredClone(removedInput);
 const removedSnapshot = await CandidateContext.buildSnapshot(removedInput);
 assert(!removedSnapshot.working_manifest.some((entry) => entry.identity === `working:${sourceA}:candidate-B`), "removed Candidate leaked to JD as Working");
-assert(removedSnapshot.working_manifest.some((entry) => entry.identity === `working:${sourceA}:candidate-A`));
+assert(!removedSnapshot.working_manifest.some((entry) => entry.identity === `working:${sourceA}:candidate-A`), "confirmed A must not also become a draft");
+assert(removedSnapshot.confirmed_manifest.some(entry => entry.identity === `canonical:${confirmedA.context_id}:candidate-A`));
 assert(removedSnapshot.working_manifest.some((entry) => entry.identity === `working:${sourceB}:candidate-B`));
 assert.deepEqual(removedInput, preservedInput, "compiling context must not rewrite historical records");
 
@@ -196,7 +198,7 @@ assert.equal(Review.sourceImportState(sourceA, { source_documents: [], context_p
 assert.equal(Review.sourceImportState(sourceA, { source_documents: [{ source_document_id: sourceA }], context_proposals: [], processing_runs: [{ source_document_id: sourceA, status: "FAILED", finished_at: "2026-09-02T15:00:00Z" }], candidate_context_revisions: [], candidate_context_lifecycle: [] }), "RETRY");
 assert.equal(Review.sourceImportState(sourceA, { source_documents: [{ source_document_id: sourceA }], context_proposals: [], processing_runs: [{ source_document_id: sourceA, status: "CANCELLED", finished_at: "2026-09-02T15:00:00Z" }], candidate_context_revisions: [], candidate_context_lifecycle: [] }), "RETRY");
 
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 const productShell = fs.readFileSync(path.join(root, "public", "product-shell-domain.js"), "utf8");
 const detailHtml = fs.readFileSync(path.join(root, "public", "candidate-detail.html"), "utf8");
 assert.match(detailHtml, /id="open-candidate-delete"[\s\S]*>删除</);

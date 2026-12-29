@@ -13,9 +13,13 @@ with TemporaryDirectory() as tmp:
         'store': 'source_documents', 'operation': 'add', 'value': {
             'source_document_id': 'one', 'filename': 'qa.bin',
             'file_blob': {'$blob': 'base64', 'data': base64.b64encode(b'untouched\x00\xff').decode()}}}], initialize=True)
+    draft_database = 'ariadne-composer-drafts-v1'
+    draft = {'draft_id': 'qa-unsent', 'authority': 'UNSENT_USER_DRAFT', 'draft': {'text': 'exact unsent words'}, 'queue': []}
+    storage.save_draft(workspace, draft_database, draft['draft_id'], draft, 0, '1' * 32)
     original = inventory(root / 'source' / workspace)
     copy_workspace(root / 'source', root / 'home', workspace)
     assert inventory(root / 'home/data/workspaces' / workspace) == original == inventory(root / 'source' / workspace)
+    assert WorkspaceStorage(root / 'home/data/workspaces').read_draft(workspace, draft_database, draft['draft_id']) == {'revision': 1, 'record': draft}
     try:
         copy_workspace(root / 'source', root / 'home', workspace)
         raise AssertionError('overwrite')

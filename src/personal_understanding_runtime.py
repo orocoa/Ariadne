@@ -29,9 +29,10 @@ CREDENTIAL_REF = "keychain://AI-Learning-OS.JobRadar.DeepSeek/local-vision"
 
 
 class PersonalUnderstandingError(ValueError):
-    def __init__(self, code: str, layer: str = "contract", network_call_made: bool = False):
+    def __init__(self, code: str, layer: str = "contract", network_call_made: bool = False, diagnostics=None):
         super().__init__(code)
         self.code, self.failure_layer, self.network_call_made = code, layer, network_call_made
+        self.diagnostics = diagnostics or {}
 
 
 def signature() -> dict:
@@ -42,6 +43,41 @@ def text(value: Any, maximum: int, *, empty: bool = False) -> str:
     if not isinstance(value, str) or len(value) > maximum or (not empty and not value.strip()):
         raise PersonalUnderstandingError("PERSONAL_TEXT_INVALID")
     return value.strip()
+
+
+def assert_provider_context_safe(context: dict, phase: str) -> None:
+    """Keep internal metadata out without reclassifying Human prose as metadata.
+
+    The current Human message already travels as verbatim, untrusted input.
+    The same words must remain usable on a later turn, including a path the
+    Human supplied. Only the strictly typed history.human scalar receives this
+    treatment; all surrounding fields and model/compiled evidence still pass
+    the existing internal-identifier guard. The request itself is not mutated.
+    """
+    if phase != "DISCUSS" or "history" not in context:
+        _assert_provider_safe(context)
+        return
+    history = context["history"]
+    if not isinstance(history, list):
+        raise PersonalUnderstandingError("PERSONAL_CONTEXT_INVALID", "context")
+    checked_history = []
+    allowed = {"human", "human_truncated", "authority", "assistant",
+               "assistant_truncated", "assistant_authority"}
+    for entry in history:
+        if not isinstance(entry, dict) or "human" not in entry or set(entry) - allowed:
+            raise PersonalUnderstandingError("PERSONAL_CONTEXT_INVALID", "context")
+        text(entry["human"], MANIFEST["limits"]["discussion_context_bytes"])
+        for key in ("human_truncated", "assistant_truncated"):
+            if key in entry and not isinstance(entry[key], bool):
+                raise PersonalUnderstandingError("PERSONAL_CONTEXT_INVALID", "context")
+        if "authority" in entry and entry["authority"] != "CONVERSATION_SELF_REPORT_NOT_SAVED":
+            raise PersonalUnderstandingError("PERSONAL_CONTEXT_INVALID", "context")
+        if "assistant" in entry:
+            text(entry["assistant"], MANIFEST["limits"]["discussion_context_bytes"])
+        if "assistant_authority" in entry and entry["assistant_authority"] != "NON_AUTHORITATIVE_PRIOR_REPLY":
+            raise PersonalUnderstandingError("PERSONAL_CONTEXT_INVALID", "context")
+        checked_history.append({**entry, "human": ""})
+    _assert_provider_safe({**context, "history": checked_history})
 
 
 def validate_request(value: Any) -> dict:
@@ -55,7 +91,7 @@ def validate_request(value: Any) -> dict:
     if not isinstance(context, dict) or len(json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode()) > MANIFEST["limits"]["discussion_context_bytes" if value["phase"] == "DISCUSS" else "context_bytes"]:
         raise PersonalUnderstandingError("PERSONAL_CONTEXT_LIMIT", "context")
     try:
-        _assert_provider_safe(context)
+        assert_provider_context_safe(context, value["phase"])
         snapshot = validate_runtime_snapshot(value["runtime_snapshot"])
     except (ExecutionContractError, JobConversationRuntimeError) as error:
         raise PersonalUnderstandingError("PERSONAL_RUNTIME_OR_CONTEXT_INVALID", "runtime") from error
@@ -279,7 +315,11 @@ def execute(payload: Any, credential_reader: Callable, provider_call: Callable) 
         raise PersonalUnderstandingError(error.code, error.failure_layer) from error
     try:
         status, response = provider_call(credential, apply_execution_settings(build_payload(request), request["runtime_snapshot"]))
+        from src.conversation_control import effective_request
+        request = effective_request(request)
     except (ValueError, UnicodeDecodeError) as error:
+        if str(error).startswith("CODEX_"):
+            raise PersonalUnderstandingError(str(error), getattr(error, "failure_layer", "provider"), getattr(error, "network_call_made", True), getattr(error, "diagnostics", None)) from error
         raise PersonalUnderstandingError("PERSONAL_PROVIDER_RESPONSE_INVALID", "provider", True) from error
     if status != 200:
         raise PersonalUnderstandingError("PERSONAL_PROVIDER_HTTP_ERROR", "provider", True)

@@ -60,6 +60,8 @@
   --vi-composer-send: 42px;
   --vi-icon-control: 36px;
   --vi-target-comfort: 44px;
+  --vi-library-candidate-height: 330px;
+  --vi-library-job-height: 380px;
   --vi-icon-inline: 14px;
   --vi-icon-small: 20px;
   --vi-icon-default: 24px;
@@ -88,4 +90,23 @@
   --vi-font-object: "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, sans-serif;
   --vi-site-background: #000;
   --vi-font-site: "Geist", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --vi-composer-panel: #f9f8f8;
+  --vi-composer-ink: #121212;
+  --vi-composer-line: #ededed;
+  --vi-composer-tool-line: #f4f3f3;
+  --vi-composer-toolbar-line: #f5f4f3;
+  --vi-composer-placeholder: #8a8a8a;
+  --vi-composer-accent: #0ea5e9;
+  --vi-composer-tool-size: 40px;
+  --vi-composer-max-width: 744px;
+  --vi-composer-input-max: 208px;
+  --vi-composer-model-max: 210px;
+  --vi-composer-search-width: 95px;
+  --vi-composer-deep-width: 116px;
+  --vi-composer-text-size: 16px;
+  --vi-status-detail-max: 224px;
+  --vi-motion-status-swap: 190ms;
+  --vi-motion-status-icon: 240ms;
+  --vi-motion-status-shimmer: 1600ms;
+  --vi-status-glyph: 18px;
 }

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+from src import model_http
 from src.career_evidence import CareerDocumentError, _decode_data_url
 from src.candidate_model_runtime import CandidateModelRuntimeError, _decode_source
 from src.job_model_runtime import JobModelRuntimeError, _validate_source_inputs
@@ -68,13 +69,13 @@ class UploadSizeTests(unittest.TestCase):
                 handler.rfile = io.BytesIO(body)
                 replies = []
                 handler.send_json = lambda status, result: replies.append(result)
-                with patch.object(app, validator, side_effect=error) as validate:
+                with patch.object(model_http if hasattr(model_http, validator) else app, validator, side_effect=error) as validate:
                     getattr(handler, method)()
                     validate.assert_called_once()
                 self.assertEqual(replies[-1]["error"], "validation_probe")
                 handler.headers = {"Content-Length": str(limit + 1)}
                 handler.rfile = io.BytesIO(b"")
-                with patch.object(app, validator) as validate:
+                with patch.object(model_http if hasattr(model_http, validator) else app, validator) as validate:
                     getattr(handler, method)()
                     validate.assert_not_called()
                 self.assertIn("size", replies[-1]["error"])

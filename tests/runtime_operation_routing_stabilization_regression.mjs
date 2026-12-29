@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -57,7 +58,7 @@ for (const operation of ["candidate_import", "job_import"]) {
   assert.equal(gate.authority.capabilities.semantic_understanding, "unsupported");
 }
 
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
 const candidateModelFlow = pages.slice(pages.indexOf("async function executeCandidateModelProcessing"), pages.indexOf("function initPersonalImport"));
 const jobModelFlow = pages.slice(pages.indexOf("async function executeJobModelProcessing"), pages.indexOf("async function runJobProcessing"));
 assert.match(pages, /candidateImportOperation/);

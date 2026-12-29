@@ -1,3 +1,5 @@
+import { readPageSource } from './helpers/page-source.mjs';
+import { assertCurrentConversationScripts } from "./helpers/page-scripts.mjs";
 import { resolveVICSS } from "./helpers/vi-css.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,28 +10,12 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
-function assertCurrentConversationScripts(html) {
-  const scripts = [...html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script\s+src="([^"]+)"\s*>\s*<\/script>/g)]
-    .map(match => new URL(match[1].replaceAll("&amp;", "&"), "https://ariadne.test"));
-  const loaded = pathname => {
-    const matches = scripts.map((url, index) => ({ url, index })).filter(item => item.url.pathname === pathname);
-    assert.equal(matches.length, 1, `${pathname} must be loaded once as an executable script`);
-    assert.equal(matches[0].url.origin, "https://ariadne.test", `${pathname} must use the local module`);
-    return matches[0];
-  };
-  const pages = loaded("/v1-pages.js"), ui = loaded("/conversation-ui-domain.js"), shell = loaded("/product-shell-domain.js");
-  for (const { url } of [pages, ui]) {
-    assert.deepEqual(url.searchParams.getAll("v"), [url.pathname === "/v1-pages.js" ? "understanding-consistency-20261014" : "chat-history-20261014"]);
-    assert.deepEqual(url.searchParams.getAll("resume-stage"), ["1"]);
-  }
-  assert(ui.index < pages.index, "shared conversation UI must load before the page binding");
-  assert(shell.index < pages.index, "shared product shell must load before the page binding");
-}
+
 const ProcessingIndicator = require("../public/processing-indicator-domain.js");
 const ProductShell = require("../public/product-shell-domain.js");
 const ConversationUI = require("../public/conversation-ui-domain.js");
 const styles = resolveVICSS(read("public/styles.css"));
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
 const candidateImport = read("public/personal-import.html");
 const jobImport = read("public/jd-import.html");
 const candidateDetail = read("public/candidate-detail.html");
@@ -61,7 +47,7 @@ assert.match(read("public/conversation-dots.css"), /prefers-reduced-motion: redu
 assert.match(styles, /\.v1-processing-loop \{[^}]*border-top-color: #8ea6ff;/);
 assert.doesNotMatch(styles.match(/\.v1-processing-loop \{[^}]*\}/)?.[0] || "", /box-shadow|radial-gradient|conic-gradient/);
 assert.doesNotMatch(styles, /v1-processing-(?:mesh|breathe|orbit)/);
-assert.match(read("public/conversation-ui-domain.js"), /ProcessingIndicator\.setButton\(submit, \{ active: Boolean\(active\) \}\)/);
+assert.match(read("public/conversation-ui-domain.js"), /ProcessingIndicator\.setButton\(submit, \{ active: Boolean\(active\) && !globalThis\.AriadneConversationControl \}\)/);
 assert.match(styles, /\.v1-conversation-form button\.is-loading::before \{[^}]*v1-processing-loop/);
 assert.match(styles, /\.v1-conversation-form button\.is-loading:disabled \{[^}]*opacity: 1/);
 

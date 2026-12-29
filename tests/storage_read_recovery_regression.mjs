@@ -14,6 +14,31 @@ const bounded = promise => {
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('READ_DID_NOT_SETTLE')), 1000); })]).finally(() => clearTimeout(timer));
 };
 try {
+  // Opening multiple repositories during startup shares one request, but
+  // another open must be able to recover once the service is available.
+  globalThis.AriadneProduct = { storage: 'filesystem' };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'a'.repeat(32) } });
+  let contractCalls = 0;
+  globalThis.fetch = async (_url, options) => {
+    if (!options.body) {
+      contractCalls++;
+      if (contractCalls === 1) throw Error('temporary disconnect');
+      if (contractCalls === 2) return Response.json({ contract_id: 'wrong' });
+      return Response.json(C);
+    }
+    assert.equal(JSON.parse(options.body).action, 'status');
+    return Response.json({ initialized: true });
+  };
+  const openPair = () => Promise.all([D.open(name), D.open('ariadne-composer-drafts-v1')]);
+  await assert.rejects(bounded(openPair()), error => error.code === 'WORKSPACE_STORAGE_UNAVAILABLE');
+  await assert.rejects(bounded(openPair()), /WORKSPACE_CONTRACT_INVALID/);
+  const opened = await bounded(openPair());
+  assert.equal(contractCalls, 3);
+  for (const connection of opened) connection.close();
+  await assert.rejects(database().readScope({ __workspace: { where: {} } }), /WORKSPACE_TRANSACTION_SCOPE_INVALID/);
+  await assert.rejects(database().readScope({}), /WORKSPACE_QUERY_INVALID/);
+  await assert.rejects(database().readScope({ source_documents: { keys: Array(1001).fill('a') } }), /WORKSPACE_RECORD_ID_INVALID/);
+
   for (const fetcher of [async () => { throw Error('synthetic disconnect'); }, async () => new Response('{"error":"WORKSPACE_FILE_CHANGED"}', { status: 409 })]) {
     globalThis.fetch = fetcher;
     const db = database();
@@ -54,5 +79,43 @@ try {
   assert.equal(await bounded(secondError), 'AbortError');
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(commits, 0);
-  console.log('PASS read recovery: production repositories reject disconnected/corrupt reads; queued requests abort once without writes');
+  // Synchronous writes from request callbacks still join the transaction.
+  // A write after file staging begins must fail immediately, never disappear
+  // behind an otherwise successful commit. Aborting here remains allowed.
+  for (const abort of [false, true]) {
+    let reachedStage, releaseStage;
+    const stage = new Promise(resolve => { reachedStage = resolve; });
+    const resume = new Promise(resolve => { releaseStage = resolve; });
+    const writes = [];
+    globalThis.fetch = async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      if (payload.action === 'stage_blob') {
+        reachedStage();
+        await resume;
+        return Response.json({ $blob: 'file', path: 'originals/test' });
+      }
+      if (payload.action === 'commit') {
+        writes.push(...payload.writes);
+        return Response.json({ ok: true });
+      }
+      return Response.json({ initialized: true, stores: { source_documents: [] }, versions: { source_documents: 'v1' } });
+    };
+    const saving = database().transaction('source_documents', 'readwrite');
+    const sources = saving.objectStore('source_documents');
+    const finished = new Promise((resolve, reject) => {
+      saving.oncomplete = () => resolve('complete');
+      saving.onabort = () => resolve('aborted');
+      saving.onerror = () => reject(saving.error);
+    });
+    const staged = sources.put({ source_document_id: 'a', file_blob: new Blob(['sample']) });
+    staged.onsuccess = () => sources.put({ source_document_id: 'b' });
+    await bounded(stage);
+    assert.throws(() => sources.put({ source_document_id: 'late' }), /WORKSPACE_TRANSACTION_INACTIVE/);
+    if (abort) saving.abort();
+    releaseStage();
+    assert.equal(await bounded(finished), abort ? 'aborted' : 'complete');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(writes.map(write => write.value.source_document_id), abort ? [] : ['a', 'b']);
+  }
+  console.log('PASS storage recovery: reconnect, scoped reads, aborted requests, staged-file transaction boundaries');
 } finally { globalThis.fetch = originalFetch; }

@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -174,7 +175,7 @@ ModelWorkspaceUI.renderProgress(progressTarget, ["read", "understand", "build"],
 assert.match(progressTarget.innerHTML, /is-complete[^>]*><span[^>]*><\/span>read/);
 assert.match(progressTarget.innerHTML, /is-current[^>]*><span[^>]*><\/span>understand/);
 
-const pages = fs.readFileSync(path.join(root, "public/v1-pages.js"), "utf8");
+const pages = readPageSource();
 const modelFlow = pages.slice(pages.indexOf("async function executeJobModelProcessing"), pages.indexOf("async function runJobProcessing"));
 assert.match(modelFlow, /readJobSourceForModel/);
 assert.match(modelFlow, /callJobModelRuntime|JobModel\.proposalFor|persistSuccessfulResult/);
@@ -279,8 +280,8 @@ const failedLifecycle = ImportLifecycle.createStateMachine();
 failedLifecycle.transition(ImportLifecycle.STATES.SOURCE_STORED);
 failedLifecycle.transition(ImportLifecycle.STATES.MODEL_PROCESSING);
 assert.equal(failedLifecycle.transition(ImportLifecycle.STATES.MODEL_FAILED), "MODEL_FAILED");
-assert.match(pages, /selectedSourceIds = new Set/);
-assert.match(pages, /selectedSourceIds\.size > 0 && proposal\.source_document_ids\.some/);
+assert.match(pages, /selectedSourceIds = selectedJobSources\.map/);
+assert.match(pages, /selectedSourceIds\.length > 0 && JSON\.stringify\(proposal\.source_document_ids\) === JSON\.stringify\(selectedSourceIds\)/);
 
 console.log(JSON.stringify({
   model_pipeline_isolated_from_local_semantics: "pass",

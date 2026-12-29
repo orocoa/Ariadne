@@ -154,7 +154,8 @@
     addButton.setAttribute("data-attachment-add", "");
     addButton.setAttribute("aria-label", "添加图片或文件");
     addButton.title = "添加图片或文件，也可直接粘贴图片或拖入文件";
-    field.insertBefore(addButton, field.querySelector('.v1-model-trigger, button[type="submit"]'));
+    const tools = field.querySelector('.v1-composer-tools') || field;
+    tools.insertBefore(addButton, tools.querySelector('.v1-model-trigger, button[type="submit"]'));
     const feedback = document.createElement("div"); feedback.className = "v1-attachment-feedback";
     feedback.innerHTML = '<input type="file" hidden multiple accept=".pdf,.docx,.png,.jpg,.jpeg,.txt,.md,.markdown"><label class="v1-attachment-consent hidden"><input type="checkbox"><span></span></label><p class="v1-attachment-status" role="status"></p>';
     form.append(feedback);
@@ -165,33 +166,36 @@
     const runtime = () => root.JobRadarRuntimeGate?.authority?.()?.runtime || root.JobRadarRuntimeGate?.operationGate?.(domain === "PERSONAL" ? "personal_understanding" : domain === "JOB_OVERVIEW" ? "job_overview" : domain === "JOB" ? "job_conversation" : "candidate_conversation")?.authority?.runtime;
     const runtimeIdentity = (r) => root.AriadneModelSettings ? root.AriadneModelSettings.identity(r) : `${r?.mode}/${r?.provider}/${r?.model}`;
     const identity = () => runtimeIdentity(runtime());
+    state.currentIdentity = identity;
+    const locked = () => state.busy && !state.reserved;
     const render = () => {
       const r = runtime();
       panel.classList.toggle("hidden", !state.files.length);
       field.setAttribute("aria-busy", String(state.busy));
-      addButton.disabled = state.busy;
+      addButton.disabled = locked();
       list.innerHTML = state.files.map((file, i) => {
         const isImage = /\.(png|jpe?g)$/i.test(file.name);
         let preview = `<span class="v1-attachment-file-type">${esc(file.name.split('.').pop().toUpperCase())}</span>`;
         if (isImage) { const url = state.urls.get(file) || URL.createObjectURL(file); state.urls.set(file, url); preview = `<img src="${url}" alt="${esc(file.name)} 的缩略图">`; }
-        return `<li class="${isImage ? "is-image" : "is-document"}" title="${esc(file.name)} · ${(file.size / 1000000).toFixed(2)} MB">${preview}<span class="v1-attachment-name">${esc(file.name)}</span><button type="button" class="v1-attachment-remove" data-attachment-remove="${i}" aria-label="移除 ${esc(file.name)}" ${state.busy ? "disabled" : ""}></button></li>`;
+        return `<li class="${isImage ? "is-image" : "is-document"}" title="${esc(file.name)} · ${(file.size / 1000000).toFixed(2)} MB">${preview}<span class="v1-attachment-name">${esc(file.name)}</span><button type="button" class="v1-attachment-remove" data-attachment-remove="${i}" aria-label="移除 ${esc(file.name)}" ${locked() ? "disabled" : ""}></button></li>`;
       }).join("");
       // Busy/consent updates reuse previews; revoke only removed files, after detaching their images.
       for (const [file, url] of state.urls) if (!state.files.includes(file)) { URL.revokeObjectURL(url); state.urls.delete(file); }
       consent.parentElement.classList.toggle("hidden", !state.files.length);
       consent.nextElementSibling.textContent = `同意将所选附件发送给 ${r?.provider === "codex" ? "Codex / OpenAI" : r?.provider || "当前模型"} / ${r?.model || "未选择"} 用于本轮对话，可能消耗额度。附件不会自动保存到个人资料或职位。`;
+      form.dispatchEvent(new Event("ariadne-attachments-change"));
     };
     const add = (files) => {
-      if (state.busy) return;
+      if (locked()) return;
       try {
         const seen = new Set(state.files.map(f => `${f.name}:${f.size}:${f.lastModified}`));
         const merged = [...state.files]; for (const file of files) { const k = `${file.name}:${file.size}:${file.lastModified}`; if (!seen.has(k)) { seen.add(k); merged.push(file); } }
         state.files = validateFiles(merged); consent.checked = false; state.runtime = identity(); status.textContent = ""; render();
       } catch (error) { status.textContent = error.message; }
     };
-    addButton.onclick = () => { if (!state.busy) { input.value = ""; input.click(); } };
+    addButton.onclick = () => { if (!locked()) { input.value = ""; input.click(); } };
     input.onchange = () => add(Array.from(input.files));
-    list.onclick = (event) => { const b = event.target.closest('[data-attachment-remove]'); if (b && !state.busy) { state.files.splice(Number(b.dataset.attachmentRemove), 1); consent.checked = false; status.textContent = ""; render(); text.focus({ preventScroll: true }); } };
+    list.onclick = (event) => { const b = event.target.closest('[data-attachment-remove]'); if (b && !locked()) { state.files.splice(Number(b.dataset.attachmentRemove), 1); consent.checked = false; status.textContent = ""; render(); text.focus({ preventScroll: true }); } };
     form.addEventListener("paste", (event) => {
       const images = [...(event.clipboardData?.items || [])].filter(x => x.kind === "file" && ["image/png", "image/jpeg"].includes(x.type)).map(x => x.getAsFile()).filter(Boolean);
       if (images.length) {
@@ -208,8 +212,8 @@
     form.addEventListener("dragover", event => {
       if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
       event.preventDefault(); event.stopPropagation();
-      event.dataTransfer.dropEffect = state.busy ? "none" : "copy";
-      field.classList.toggle("is-file-dragover", !state.busy);
+      event.dataTransfer.dropEffect = locked() ? "none" : "copy";
+      field.classList.toggle("is-file-dragover", !locked());
     });
     form.addEventListener("dragleave", event => { if (!form.contains(event.relatedTarget)) field.classList.remove("is-file-dragover"); });
     form.addEventListener("drop", event => {
@@ -226,14 +230,15 @@
   }
   async function prepare(request, domain) {
     if (request.phase && request.phase !== "DISCUSS") return request;
-    const state = [...controllers.values()].find(s => s.domain === domain && s.files.length);
+    const state = [...controllers.values()].find(s => s.domain === domain && (s.reserved ? s.reserved.files.length : s.files.length));
     if (!state) {
       for (const entry of controllers.values()) if (entry.domain === domain && !entry.busy) { entry.status.textContent = ""; delete entry.status.dataset.stage; }
       return request;
     }
-    if (state.busy || !state.consent.checked) throw Error("attachment_consent_required");
+    const selected = state.reserved || { files: [...state.files], consent: state.consent.checked, runtime: state.runtime };
+    if (state.busy || !selected.consent) throw Error("attachment_consent_required");
     const runtime = request.runtime_snapshot;
-    if (state.runtime !== state.identityFor(runtime)) throw Error("attachment_runtime_invalid");
+    if (selected.runtime !== state.identityFor(runtime)) throw Error("attachment_runtime_invalid");
     state.busy = true;
     setStatus(state, "CHECKING_CAPABILITY", "正在检查附件格式与模型能力…");
     state.render();
@@ -242,12 +247,12 @@
       if (!check.ok || (await check.json()).contract_id !== CONTRACT) throw Error("attachment_contract_invalid");
       setStatus(state, "READING_AND_HASHING", "正在读取并校验附件完整性…");
       const local = root.AriadneProduct?.kind === "skill" && runtime.provider === "codex" && root.AriadneContentDatabase;
-      const files = [...state.files], records = await Promise.all(files.map(file => recordFor(file, !local)));
+      const files = [...selected.files], records = await Promise.all(files.map(file => recordFor(file, !local)));
       if (new Set(records.map(r => r.content_hash)).size !== records.length) throw Error("attachment_duplicate_content");
-      if (!state.consent.checked) throw Error("attachment_consent_required");
+      if (!selected.consent) throw Error("attachment_consent_required");
       await persist(request, files, records, domain);
-      if (!state.consent.checked || state.runtime !== state.identityFor(runtime)) throw Error("attachment_consent_required");
-      pending.set(requestId(request), { state, files, request });
+      if (!selected.consent || selected.runtime !== state.identityFor(runtime)) throw Error("attachment_consent_required");
+      pending.set(requestId(request), { state, files, request, selected });
       setStatus(state, "SAVED_LOCALLY", `附件已安全保存在本机；准备发送给 ${providerName(runtime)}…`);
       const outbound = local ? records.map((record, index) => ({ ...record, local_reference: {
         workspace: root.localStorage.getItem(root.AriadneContentDatabase.WORKSPACE_KEY), request_id: requestId(request), index,
@@ -269,8 +274,8 @@
     if (!active || active.dispatched) return;
     const { state, files } = active;
     active.dispatched = true;
-    state.files = state.files.filter((file) => !files.includes(file));
-    state.consent.checked = false;
+    if (!state.reserved) state.files = state.files.filter((file) => !files.includes(file));
+    if (!state.reserved) state.consent.checked = false;
     setStatus(state, "MODEL_REQUEST", `本轮已发送 ${attachmentLabel(files)}给 ${providerName(request.runtime_snapshot)}；正在等待模型理解与回复…`);
     state.render();
     const target = state.form.closest(".v1-conversation-pane, .v1-ariadne-pane")?.querySelector(".v1-conversation-messages");
@@ -279,12 +284,15 @@
   }
   function finish(request, ok, error = null, result = null) {
     const active = pending.get(requestId(request)); if (!active) return;
-    pending.delete(requestId(request)); const { state, files } = active; state.busy = false;
+    pending.delete(requestId(request)); const { state, files, selected } = active; state.busy = false;
+    // A reserved turn owns its frozen files until the composer has decided
+    // whether to restore that turn in place or return it to the paused queue.
+    selected.consumed = ok;
     if (ok) {
-      state.files = state.files.filter(f => !files.includes(f)); state.consent.checked = false;
+      if (!state.reserved) { state.files = state.files.filter(f => !files.includes(f)); state.consent.checked = false; }
       setStatus(state, "COMPLETED", `本轮 ${attachmentLabel(files)} 已发送并处理完成。`);
     } else {
-      if (active.dispatched) {
+      if (active.dispatched && !state.reserved) {
         const selected = new Set(state.files.map((file) => `${file.name}:${file.size}:${file.lastModified}`));
         state.files = [...files.filter((file) => !selected.has(`${file.name}:${file.size}:${file.lastModified}`)), ...state.files];
         state.consent.checked = false;
@@ -293,7 +301,28 @@
     }
     state.render();
   }
-  root.AriadneConversationAttachments = { prepare, stage, dispatch, finish, decorate, errorCopy, validateFiles, recordFor, readOriginal, CONTRACT };
+  const draft = form => {
+    const state = controllers.get(form.id);
+    return state ? { files: [...state.files], consent: state.consent.checked, runtime: state.runtime } : { files: [], consent: false };
+  };
+  const setDraft = (form, value) => {
+    const state = controllers.get(form.id); if (!state) return;
+    state.files = [...value.files]; state.runtime = state.currentIdentity();
+    state.consent.checked = value.consent && value.runtime === state.runtime; state.render();
+  };
+  const reserve = form => {
+    const state = controllers.get(form.id); if (!state || state.reserved) return;
+    state.reserved = draft(form); setDraft(form, { files: [], consent: false, runtime: state.runtime });
+  };
+  const release = (form, { queued = false } = {}) => {
+    const state = controllers.get(form.id); if (!state?.reserved) return;
+    const selected = state.reserved; state.reserved = null;
+    if (!queued && !selected.consumed && selected.files.length) {
+      state.files = [...selected.files]; state.consent.checked = false;
+    }
+    state.busy = false; state.render();
+  };
+  root.AriadneConversationAttachments = { prepare, stage, dispatch, finish, decorate, errorCopy, validateFiles, recordFor, readOriginal, draft, setDraft, reserve, release, CONTRACT };
   if (typeof module === "object") module.exports = root.AriadneConversationAttachments;
   if (root.document) document.addEventListener("DOMContentLoaded", () => {
     const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "/conversation-attachments.css?v=message-history-6"; document.head.append(link);

@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updated": "2026-09-10",
+  "updated": "2026-11-10",
   "brand": {
     "en": "Ariadne",
     "zh": "衡"
@@ -367,6 +367,18 @@
       "label": "新建独立图标控件热区"
     },
     {
+      "name": "--vi-library-candidate-height",
+      "value": "330px",
+      "group": "geometry",
+      "label": "个人资料库卡片高度；长内容在详情中查看"
+    },
+    {
+      "name": "--vi-library-job-height",
+      "value": "380px",
+      "group": "geometry",
+      "label": "职位库卡片高度；保留投递状态与原始链接位置"
+    },
+    {
       "name": "--vi-icon-inline",
       "value": "14px",
       "group": "geometry",
@@ -533,6 +545,120 @@
       "value": "\"Geist\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
       "group": "type",
       "label": "官网正文：参考指定 Geist 与中文黑体回退"
+    },
+    {
+      "name": "--vi-composer-panel",
+      "value": "#f9f8f8",
+      "group": "color",
+      "label": "多模式输入背景"
+    },
+    {
+      "name": "--vi-composer-ink",
+      "value": "#121212",
+      "group": "color",
+      "label": "多模式输入文字"
+    },
+    {
+      "name": "--vi-composer-line",
+      "value": "#ededed",
+      "group": "color",
+      "label": "多模式输入外边框"
+    },
+    {
+      "name": "--vi-composer-tool-line",
+      "value": "#f4f3f3",
+      "group": "color",
+      "label": "输入工具细边框"
+    },
+    {
+      "name": "--vi-composer-toolbar-line",
+      "value": "#f5f4f3",
+      "group": "color",
+      "label": "输入工具栏边框"
+    },
+    {
+      "name": "--vi-composer-placeholder",
+      "value": "#8a8a8a",
+      "group": "color",
+      "label": "输入提示"
+    },
+    {
+      "name": "--vi-composer-accent",
+      "value": "#0ea5e9",
+      "group": "color",
+      "label": "输入模式选中图形"
+    },
+    {
+      "name": "--vi-composer-tool-size",
+      "value": "40px",
+      "group": "geometry",
+      "label": "输入工具可见尺寸"
+    },
+    {
+      "name": "--vi-composer-max-width",
+      "value": "744px",
+      "group": "geometry",
+      "label": "多模式输入最大宽度"
+    },
+    {
+      "name": "--vi-composer-input-max",
+      "value": "208px",
+      "group": "geometry",
+      "label": "多行输入最大高度"
+    },
+    {
+      "name": "--vi-composer-model-max",
+      "value": "210px",
+      "group": "geometry",
+      "label": "输入模型按钮最大宽度"
+    },
+    {
+      "name": "--vi-composer-search-width",
+      "value": "95px",
+      "group": "geometry",
+      "label": "搜索选中展开宽度"
+    },
+    {
+      "name": "--vi-composer-deep-width",
+      "value": "116px",
+      "group": "geometry",
+      "label": "深度思考选中展开宽度"
+    },
+    {
+      "name": "--vi-composer-text-size",
+      "value": "16px",
+      "group": "type",
+      "label": "多模式输入正文"
+    },
+    {
+      "name": "--vi-status-detail-max",
+      "value": "224px",
+      "category": "geometry",
+      "usage": "AiStatus 次要执行说明的最大宽度"
+    },
+    {
+      "name": "--vi-motion-status-swap",
+      "value": "190ms",
+      "category": "motion",
+      "usage": "AiStatus 文字与详情交叉淡入"
+    },
+    {
+      "name": "--vi-motion-status-icon",
+      "value": "240ms",
+      "category": "motion",
+      "usage": "AiStatus 状态图标入退场"
+    },
+    {
+      "name": "--vi-motion-status-shimmer",
+      "value": "1600ms",
+      "category": "motion",
+      "usage": "AiStatus 活动文字扫光"
+    },
+    {
+      "name": "--vi-status-glyph",
+      "value": "18px",
+      "category": "geometry",
+      "usage": "AiStatus 20px 图标槽中的 18px 图形"
     }
   ],
   "icons": [
@@ -654,6 +780,251 @@
       "stroke": 1.8,
       "label": "导航菜单",
       "usage": "窄屏导航；现有两条线 CSS 为对应实现"
+    },
+    {
+      "name": "activity-thinking",
+      "body": "<path data-part=\"sparkle\" d=\"M11 5Q12 12 19 13Q12 14 11 21Q10 14 3 13Q10 12 11 5Z\" fill=\"currentColor\" stroke=\"none\"/><path data-part=\"twinkle\" d=\"M18 2Q18.4 4.6 21 5Q18.4 5.4 18 8Q17.6 5.4 15 5Q17.6 4.6 18 2Z\" fill=\"currentColor\" stroke=\"none\"/>",
+      "stroke": 1.8,
+      "label": "思考",
+      "usage": "AI 对话真实执行状态 / 公开网页来源；须配文字，不代表事实核验"
+    },
+    {
+      "name": "activity-researching",
+      "body": "<g data-part=\"search\"><circle cx=\"10.5\" cy=\"10.5\" r=\"5.5\" stroke-width=\"2.25\"/><path d=\"M14.75 14.75L19 19\" stroke-width=\"2.5\"/></g>",
+      "stroke": 1.8,
+      "label": "检索",
+      "usage": "AI 对话真实执行状态 / 公开网页来源；须配文字，不代表事实核验"
+    },
+    {
+      "name": "activity-analyzing",
+      "body": "<line data-part=\"bar-0\" x1=\"6\" x2=\"6\" y1=\"10\" y2=\"19\" stroke-width=\"3\"/><line data-part=\"bar-1\" x1=\"12\" x2=\"12\" y1=\"10\" y2=\"19\" stroke-width=\"3\"/><line data-part=\"bar-2\" x1=\"18\" x2=\"18\" y1=\"10\" y2=\"19\" stroke-width=\"3\"/>",
+      "stroke": 1.8,
+      "label": "分析",
+      "usage": "AI 对话真实执行状态 / 公开网页来源；须配文字，不代表事实核验"
+    },
+    {
+      "name": "activity-writing",
+      "body": "<g transform=\"translate(-1.2 -2)\"><path data-part=\"wave\" d=\"M3 19C4.11 16.3 5.06 16.3 6.17 19C7.27 21.7 8.22 21.7 9.33 19C10.44 16.3 11.39 16.3 12.5 19\" stroke-width=\"2.25\" pathLength=\"1\" stroke-dasharray=\"1 2\"/><g data-part=\"pen\" transform=\"translate(12.5 19)\"><path d=\"M3.78181 16.3092L3 21L7.69086 20.2182C8.50544 20.0825 9.25725 19.6956 9.84119 19.1116L20.4198 8.53288C21.1934 7.75922 21.1934 6.5049 20.4197 5.73126L18.2687 3.58024C17.495 2.80658 16.2406 2.80659 15.4669 3.58027L4.88841 14.159C4.30447 14.7429 3.91757 15.4947 3.78181 16.3092Z\" fill=\"currentColor\" stroke=\"none\" transform=\"scale(0.66) translate(-3 -21)\"/></g></g>",
+      "stroke": 1.8,
+      "label": "撰写",
+      "usage": "AI 对话真实执行状态 / 公开网页来源；须配文字，不代表事实核验"
+    },
+    {
+      "name": "globe",
+      "body": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z\"/>",
+      "stroke": 1.8,
+      "label": "网页参考",
+      "usage": "AI 对话真实执行状态 / 公开网页来源；须配文字，不代表事实核验"
+    },
+    {
+      "name": "brain",
+      "body": "<path d=\"M9 18v-3a3 3 0 0 1-3-3 3 3 0 0 1 0-5 3 3 0 0 1 5-3 3 3 0 0 1 5 1 5 5 0 0 1 4 5c0 3 2 4 2 5l-3 1-1 4h-4v-4M9 8c2 0 4 1 4 3m-4 2c1 0 2-1 2-2\"/>",
+      "stroke": 1.8,
+      "label": "推理强度",
+      "usage": "多模式 AI 输入框；依据用户提供的 Lucide ISC 图标，保留许可"
+    },
+    {
+      "name": "lightbulb",
+      "body": "<path d=\"M9 18h6m-5 3h4M8 15c-5-5-2-12 4-12s9 7 4 12l-1 3H9l-1-3ZM12 15v-5m-3-1c2 2 4 2 6 0\"/>",
+      "stroke": 1.8,
+      "label": "选择模型",
+      "usage": "多模式 AI 输入框；依据用户提供的 Lucide ISC 图标，保留许可"
+    },
+    {
+      "name": "send-plane",
+      "body": "<path d=\"m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13\"/>",
+      "stroke": 1.8,
+      "label": "发送对话",
+      "usage": "多模式 AI 输入框；依据用户提供的 Lucide ISC 图标，保留许可"
+    },
+    {
+      "name": "activity-done",
+      "body": "<path data-part=\"check\" d=\"M5 12.5L10 17.5L19 7\" pathLength=\"1\" stroke-dasharray=\"1 2\"/>",
+      "stroke": 2.5,
+      "label": "完成",
+      "usage": "用户提供的 AiStatus 动效；只反映本轮执行结果，不代表语义或事实认证"
+    },
+    {
+      "name": "activity-error",
+      "body": "<path data-part=\"error\" d=\"M7 7L17 17M17 7L7 17\"/>",
+      "stroke": 2.5,
+      "label": "本轮未完成",
+      "usage": "用户提供的 AiStatus 动效；只反映本轮执行结果，不代表语义或事实认证"
     }
-  ]
+  ],
+  "components": {
+    "aiComposer": {
+      "version": 1,
+      "durationMs": 500,
+      "delayMs": 0,
+      "easing": [
+        0.22,
+        1,
+        0.36,
+        1
+      ],
+      "interruption": "retarget",
+      "initialSearch": false,
+      "compactWidth": 520,
+      "widthDurationRatio": 0.6,
+      "labelDurationRatio": 0.36,
+      "popoverDurationRatio": 0.36,
+      "placeholder": {
+        "zh": "想聊些什么？",
+        "en": "Ask Anything"
+      },
+      "reference": "User-supplied AI Multi Mode Input / Skiper 81 prompt, sha256 5eb8760fda23fdd3df3738ad056f519bf7859f96864e95d01c703bc93d89dc61"
+    },
+    "aiStatus": {
+      "version": 3,
+      "swapMs": 190,
+      "iconMs": 240,
+      "shimmerMs": 1600,
+      "scribbleMs": 2400,
+      "drawEnd": 0.7,
+      "holdEnd": 0.85,
+      "waveX": [
+        3,
+        3.05,
+        3.18,
+        3.42,
+        3.78,
+        4.42,
+        5.26,
+        5.83,
+        6.29,
+        6.84,
+        7.76,
+        8.67,
+        9.22,
+        9.68,
+        10.25,
+        11.09,
+        11.72,
+        12.09,
+        12.33,
+        12.46,
+        12.5
+      ],
+      "waveY": [
+        19,
+        18.88,
+        18.58,
+        18.1,
+        17.51,
+        17,
+        17.36,
+        18.25,
+        19.29,
+        20.33,
+        21.02,
+        20.32,
+        19.27,
+        18.24,
+        17.35,
+        17,
+        17.52,
+        18.11,
+        18.6,
+        18.9,
+        19
+      ],
+      "waveProgress": [
+        0,
+        0.007,
+        0.028,
+        0.061,
+        0.104,
+        0.156,
+        0.216,
+        0.282,
+        0.352,
+        0.425,
+        0.5,
+        0.575,
+        0.648,
+        0.718,
+        0.784,
+        0.844,
+        0.896,
+        0.939,
+        0.972,
+        0.993,
+        1
+      ],
+      "producer": "Motion 14.2.0 spring generator",
+      "swapProgress": [
+        0,
+        0.029859,
+        0.10286,
+        0.199376,
+        0.305558,
+        0.412017,
+        0.512735,
+        0.604188,
+        0.684636,
+        0.753579,
+        0.811338,
+        0.858738,
+        0.896884,
+        0.926995,
+        0.950297,
+        0.967952,
+        0.981017,
+        0.990423,
+        0.996966,
+        1.001317,
+        1.004024,
+        1.005531,
+        1.006187,
+        1.006262,
+        1.005962,
+        1.005439,
+        1.004802,
+        1.004129,
+        1.003469,
+        1.002854,
+        1.002302,
+        1.001822,
+        1.001414,
+        1
+      ],
+      "iconProgress": [
+        0,
+        0.04307,
+        0.148842,
+        0.28773,
+        0.437415,
+        0.582201,
+        0.712057,
+        0.821526,
+        0.908626,
+        0.973846,
+        1.019273,
+        1.047892,
+        1.063038,
+        1.068015,
+        1.065836,
+        1.05908,
+        1.049828,
+        1.039665,
+        1.029717,
+        1.020713,
+        1.013062,
+        1.006927,
+        1.002294,
+        0.999031,
+        0.996943,
+        0.995802,
+        0.995383,
+        0.995477,
+        0.995904,
+        0.996518,
+        0.997206,
+        0.997889,
+        0.998513,
+        1
+      ]
+    }
+  }
 }

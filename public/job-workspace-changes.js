@@ -2,11 +2,11 @@
  * Provider references never become storage identities; Human Save is atomic. */
 (function (root, factory) {
   const load = (name, file) => root[name] || (typeof module === 'object' && module.exports ? require(file) : null);
-  const api = factory(root, load('AriadneJobIntelligenceContract', '../data/job_intelligence_contract_v1.json'),
+  const api = factory(root, load('AriadneCardEdits', './card-edit-domain.js'), load('AriadneJobIntelligenceContract', '../data/job_intelligence_contract_v1.json'),
     load('AriadneJobContext', './job-context-domain.js'), load('AriadneJobApplications', './job-application-domain.js'), load('AriadneJobJournal', './job-journal-domain.js'));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.AriadneJobWorkspaceChanges = api;
-}(globalThis, function (root, M, C, A, J) {
+}(globalThis, function (root, CardEdits, M, C, A, J) {
   'use strict';
   const CONTRACT = 'ariadne-job-workspace-change-set-v1';
   const clone = value => structuredClone(value);
@@ -66,12 +66,7 @@
         const field = target.slice(4);
         before = field === 'requirements' ? edits.requirements.map(r => r.detail).join('\n') : edits[field] || '';
         if (field === 'requirements') {
-          // Retain provenance only for exactly unchanged requirements, never by index.
-          edits.requirements = value.split('\n').map(s => s.trim()).filter(Boolean).map((detail, i) => {
-            const previous = revision.payload.requirements.find(r => r.detail === detail);
-            return previous ? clone(previous) : { requirement_id: `${proposal.job_change_proposal_id}-requirement-${i + 1}`,
-              label: detail.length > 36 ? `${detail.slice(0, 34)}…` : detail, detail, grounding_refs: [], content_origin: 'HUMAN_EDITED' };
-          });
+          edits.requirements = CardEdits.requirements(revision.payload.requirements, value, `${proposal.job_change_proposal_id}-requirement`);
         } else edits[field] = value || null;
       } else if (target.startsWith('application.')) {
         const field = target.slice(12);

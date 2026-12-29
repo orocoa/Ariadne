@@ -77,7 +77,7 @@ try {
   assert.equal(entries.length, 20);
   assert.equal(await entries[0].images[0].file.text(), 'synthetic-original');
   assert.deepEqual(actions.map(item => item.action), ['query', 'batch_get']);
-  assert.equal(actions[0].job_context_id, 'journal-a');
+  assert.deepEqual(actions[0].where, {job_context_id: 'journal-a'});
   assert.deepEqual(new Set(actions[1].keys), new Set(Array.from({ length: 20 }, (_, i) => `image-${i}`)));
   assert(actions.every(item => item.action !== 'read'), 'journal has no per-entry full-store snapshots');
   console.log('PASS real HTTP/files: legacy rejection/confirmation races and removed jobs; journal query + selected image batch without full-store N+1');

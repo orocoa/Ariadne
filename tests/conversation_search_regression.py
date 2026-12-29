@@ -11,8 +11,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src import conversation_search as Search
-from src.codex_runtime import parse_events, command
-from src.conversation_delivery import conversation_delivery
+from src.codex_runtime import parse_events, DISABLED_FEATURES
+from src.codex_app_server import overrides
+from src.conversation_delivery import conversation_delivery, domain_payload
 from src.runtime_binding import CODEX_CREDENTIAL
 
 source = {'title': 'Python 官方文档', 'url': 'https://docs.python.org/3/library/dataclasses.html'}
@@ -53,10 +54,10 @@ raw = events({**base, 'external_sources': [], 'proposals': ['bad']}, [web]).repl
 try: parse_events(raw, 'deliver_personal_understanding', allow_search=True)
 except ValueError: pass
 else: raise AssertionError('unfinished search permitted write')
-args = command('/tmp', [], allow_search=True)
-assert 'web_search="live"' in args and 'features.code_mode=true' in args and 'features.code_mode_host=true' in args
-assert 'features.shell_tool=false' in args and 'features.plugins=false' in args
-assert 'web_search="disabled"' in command('/tmp', [])
+policy = overrides(Path('/tmp'), 'medium', True, DISABLED_FEATURES)
+assert policy['web_search'] == 'live' and policy['features.code_mode'] and policy['features.code_mode_host']
+assert not policy['features.shell_tool'] and not policy['features.plugins']
+assert overrides(Path('/tmp'), 'medium', False, DISABLED_FEATURES)['web_search'] == 'disabled'
 # Test the real decorator: only Codex discussion schemas opt in. No BYOK/import widening.
 class Error(ValueError): pass
 @conversation_delivery(Error)
@@ -69,5 +70,29 @@ for credential, phase, expected in [(CODEX_CREDENTIAL, 'DISCUSS', True), ('test-
         seen.append(Search.enabled(payload)); return 503, {}
     probe({'phase': phase}, lambda: credential, provider)
     assert seen == [expected]
+# New input controls freeze an actual per-turn choice without changing domain data.
+for enabled in (False, True):
+    request = {'phase': 'DISCUSS', 'runtime_snapshot': {'provider': 'codex'},
+               'conversation_options': {'web_search': enabled}}
+    before = copy.deepcopy(request); seen = []
+    def provider(_, payload):
+        seen.append(Search.enabled(payload))
+        assert ('PUBLIC SEARCH DISABLED' in payload['messages'][0]['content']) is (not enabled)
+        return 503, {}
+    probe(request, lambda: CODEX_CREDENTIAL, provider)
+    assert seen == [enabled] and request == before
+    assert 'conversation_options' not in domain_payload(request)
+for options in (None, [], {}, {'web_search': 1}, {'web_search': 'true'}, {'web_search': True, 'tools': ['shell']}):
+    request = {'runtime_snapshot': {'provider': 'codex'}, 'conversation_options': options}
+    for validate in (domain_payload, lambda value: probe(value, lambda: (_ for _ in ()).throw(AssertionError('credential read')), lambda *_: (_ for _ in ()).throw(AssertionError('provider called')))):
+        try: validate(request)
+        except ValueError: pass
+        else: raise AssertionError('invalid conversation option accepted')
+for request in ({'phase': 'SYNTHESIZE', 'conversation_options': {'web_search': False}},
+                {'runtime_snapshot': {'provider': 'gemini'}, 'conversation_options': {'web_search': True}},
+                {'runtime_snapshot': None, 'conversation_options': {'web_search': True}}):
+    try: probe(request, lambda: (_ for _ in ()).throw(AssertionError('credential read')), lambda *_: None)
+    except ValueError: pass
+    else: raise AssertionError('unsupported search choice accepted')
 assert not Search.enabled({Search.FLAG:Search.VERSION,'tools':[{'function':{'name':'deliver_candidate_model'}}]})
 print('public search: real-event evidence, unsafe tools/URLs, failed runs, immutable searched turns and phase isolation PASS')

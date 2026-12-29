@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
@@ -35,7 +36,7 @@ assert.equal(Applications.sourceLink({imported_from:{source_url:'https://legacy.
 for(const source_url of ['', 'javascript:alert(1)', 'file:///private/job', 'not a url']) assert.equal(Applications.sourceLink({source_url}),null);
 const library=readFileSync(new URL('../public/jd.html',import.meta.url),'utf8');
 const detail=readFileSync(new URL('../public/job-detail.html',import.meta.url),'utf8');
-const pages=readFileSync(new URL('../public/v1-pages.js',import.meta.url),'utf8');
+const pages=readPageSource();
 const styles=readFileSync(new URL('../public/styles.css',import.meta.url),'utf8');
 const applicationStyles=readFileSync(new URL('../public/job-application.css',import.meta.url),'utf8');
 assert.doesNotMatch(library,/job-stage-dialog|job-stage-note/,'no separate stage dialog or notes editor in the library');

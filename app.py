@@ -1,6 +1,10 @@
-"""AI Job Radar V0: a dependency-free local HTTP API over a SQLite database."""
+"""Ariadne loopback HTTP composition: shared domains and explicit local routes."""
 
 from __future__ import annotations
+
+from src.model_http import ModelHTTPHandlers, candidate_conversation_failure_diagnostics
+from src.workspace_http import WorkspaceHTTPHandlers
+from src.conversation_http import ConversationHTTPTransport
 
 from src.runtime_binding import CODEX_MODEL, CODEX_CREDENTIAL, CODEX_PROTOCOL, BROWSER_CREDENTIAL, DEEPSEEK_CREDENTIAL, codex_enabled, local_runtime_preference
 from src.codex_runtime import CodexTimeoutError, call_codex
@@ -330,36 +334,6 @@ def read_deepseek_key() -> str | None:
         timeout=15,
     )
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
-
-
-def candidate_conversation_failure_diagnostics(error: CandidateConversationRuntimeError) -> dict:
-    """Persistable/public allowlist; never forwards Provider or Candidate payloads."""
-    raw = error.diagnostics if isinstance(error.diagnostics, dict) else {}
-    result = {
-        "stage": raw.get("stage") if isinstance(raw.get("stage"), str) else "RUNTIME",
-        "error_code": error.code,
-        "provider_called": error.network_call_made is True,
-        "provider_response_received": error.network_call_made is True and error.code not in {"PROVIDER_HTTP_ERROR", "PROVIDER_TRANSPORT_ERROR"},
-        "json_parse_passed": raw.get("stage") not in {"PROVIDER_ENVELOPE", "MODEL_IDENTITY", "FINISH_REASON", "JSON_PARSE"},
-        "semantic_schema_passed": raw.get("stage") not in {"PROVIDER_ENVELOPE", "MODEL_IDENTITY", "FINISH_REASON", "JSON_PARSE", "SEMANTIC_SCHEMA"},
-        "resolution_passed": raw.get("stage") not in {"PROVIDER_ENVELOPE", "MODEL_IDENTITY", "FINISH_REASON", "JSON_PARSE", "SEMANTIC_SCHEMA", "RESOLUTION"},
-        "canonical_schema_passed": raw.get("stage") not in {"PROVIDER_ENVELOPE", "MODEL_IDENTITY", "FINISH_REASON", "JSON_PARSE", "SEMANTIC_SCHEMA", "RESOLUTION", "CANONICAL_SCHEMA"},
-        "semantic_guard_passed": raw.get("stage") not in {"SEMANTIC_GUARD", "STALE", "AUTHORITY"},
-        "persistence_reached": False,
-        "runtime_signature_compatible": True,
-    }
-    for key in ("field_category", "action_type"):
-        if isinstance(raw.get(key), str): result[key] = raw[key]
-    for key in ("provider_http_status", "content_length", "prompt_tokens", "completion_tokens", "total_tokens", "reasoning_content_length"):
-        if raw.get(key) is None or isinstance(raw.get(key), int): result[key] = raw.get(key)
-    for key in ("exact_returned_model_match", "reasoning_content_present", "refusal_present", "tool_calls_present"):
-        if isinstance(raw.get(key), bool): result[key] = raw[key]
-    for key in ("finish_reason", "content_type", "empty_response_classification"):
-        if isinstance(raw.get(key), str) and len(raw[key]) <= 128: result[key] = raw[key]
-    if isinstance(raw.get("message_key_names"), list) and len(raw["message_key_names"]) <= 32:
-        key_names = [name for name in raw["message_key_names"] if isinstance(name, str) and len(name) <= 128]
-        if len(key_names) == len(raw["message_key_names"]): result["message_key_names"] = key_names
-    return result
 
 
 def call_ariadne_model(credential: str, payload: dict, *, response_limit: int) -> tuple[int, dict]:
@@ -869,8 +843,44 @@ def job_payload(row: sqlite3.Row) -> dict:
     return job
 
 
-class JobRadarHandler(SimpleHTTPRequestHandler):
-    """Serve the browser UI plus two read-only API routes."""
+POST_ROUTES = {
+    '/api/runtime-check': 'runtime_check',
+    '/api/model-updates/verify': 'verify_model_update',
+    '/api/runtime-providers/deepseek/connection-check': 'connect_deepseek',
+    '/api/ai-career-ingestion-config': 'configure_ai_career_ingestion',
+    '/api/local-vision-config': 'configure_local_vision',
+    '/api/local-ocr-capability': 'local_ocr_capability',
+    '/api/source-link-import': 'import_source_link',
+    '/api/text-candidate': 'create_text_candidate',
+    '/api/local-ocr': 'run_local_ocr',
+    '/api/local-candidate-extract': 'extract_local_candidate_source',
+    '/api/local-candidate-image-ocr': 'extract_local_candidate_image',
+    '/api/local-candidate-structure': 'structure_local_candidate_proposal',
+    '/api/local-job-extract': 'extract_local_job_source',
+    '/api/local-job-image-ocr': 'extract_local_job_image',
+    '/api/local-source-read': 'read_local_source_for_model',
+    '/api/candidate-model-structure': 'structure_model_candidate_proposal',
+    '/api/candidate-model-operation-state/delete': 'delete_candidate_model_operation_state',
+    '/api/candidate-conversation-turn': 'run_candidate_conversation_turn',
+    '/api/candidate-conversation-turn/cancel': 'cancel_candidate_conversation_turn',
+    '/api/job-conversation-turn': 'run_job_conversation_turn',
+    '/api/job-overview-turn': 'run_job_overview_turn',
+    '/api/personal-understanding-turn': 'run_personal_understanding_turn',
+    '/api/job-model-structure': 'structure_model_job_proposal',
+    '/api/career-document-extract': 'extract_career_document_candidate',
+    '/api/workspace': 'handle_workspace',
+    '/api/conversation-control': 'handle_conversation_control',
+}
+
+class JobRadarHandler(ConversationHTTPTransport, ModelHTTPHandlers, WorkspaceHTTPHandlers, SimpleHTTPRequestHandler):
+    post_routes = POST_ROUTES
+    legacy_provider_action_paths = LEGACY_PROVIDER_ACTION_PATHS
+    external_providers = BYOK_PROVIDERS
+
+    def model_provider(self, credential, payload, *, response_limit):
+        return call_ariadne_model(credential, payload, response_limit=response_limit)
+
+    """Serve local pages and domain APIs; Web applies its own route allowlist."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC_PATH), **kwargs)
@@ -925,8 +935,8 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
             super().do_HEAD()
 
     def end_headers(self) -> None:
-        """Keep local HTML/JS in step with the localhost API during development."""
-        if urlparse(self.path).path.endswith((".html", ".js")) or urlparse(self.path).path == "/":
+        """Revalidate local pages, scripts and styles after an in-place Skill update."""
+        if urlparse(self.path).path.endswith((".html", ".js", ".css")) or urlparse(self.path).path == "/":
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
@@ -937,29 +947,17 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/product-config.js":
             from src.product_application import WEB_CONFIG, config_script
             body = config_script(WEB_CONFIG)
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/resume-task-contract.js":
             manifest = json.loads((PROJECT_ROOT / "data" / "resume_task_contract_v1.json").read_text(encoding="utf-8"))
             body = ("globalThis.AriadneResumeTaskContract = " + json.dumps(manifest, ensure_ascii=False) + ";\n").encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/workspace-storage-contract.js":
             from src.workspace_storage import CONTRACT
             body = ("globalThis.AriadneWorkspaceStorageContract = " + json.dumps(CONTRACT, ensure_ascii=False) + ";\n").encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/api/workspace":
             from src.workspace_storage import CONTRACT
@@ -989,30 +987,18 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/model-settings-catalog-data.js":
             from src.model_settings import CATALOG
             body = ("globalThis.AriadneModelSettingsCatalog = " + json.dumps(CATALOG) + ";").encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/job-overview-contract.js":
             body = ("window.AriadneJobOverviewContract = " + json.dumps(JOB_OVERVIEW_MANIFEST) + ";").encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/api/job-overview-signature":
             self.send_json(HTTPStatus.OK, {"runtime_signature": job_overview_signature(), "network_call_made": False})
             return
         if parsed.path == "/personal-understanding-contract.js":
             body = ("window.AriadnePersonalUnderstandingContract = " + json.dumps(PERSONAL_UNDERSTANDING_MANIFEST) + ";").encode("utf-8")
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_javascript(body)
             return
         if parsed.path == "/api/personal-understanding-signature":
             self.send_json(HTTPStatus.OK, {"runtime_signature": personal_understanding_signature(), "network_call_made": False})
@@ -1051,37 +1037,29 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
-    def candidate_conversation_contract_manifest(self) -> None:
-        """Expose the canonical JSON manifest as a browser bootstrap value."""
-        manifest = json.loads(CONVERSATION_CONTRACT_MANIFEST_PATH.read_text(encoding="utf-8"))
-        encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"))
-        body = (
-            '"use strict";(function(root){function freeze(value){if(value&&typeof value==="object")'
-            '{Object.values(value).forEach(freeze);Object.freeze(value);}return value;}'
-            f'root.AriadneCandidateConversationContractManifest=freeze({encoded});'
-            '}(typeof globalThis!=="undefined"?globalThis:this));'
-        ).encode("utf-8")
+    def send_javascript(self, body):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def job_intelligence_contract_manifest(self) -> None:
-        """Expose the Job Intelligence manifest without embedding it in app code."""
-        manifest = json.loads(JOB_INTELLIGENCE_CONTRACT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    def send_contract_manifest(self, path, name):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
         encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"))
         body = (
             '"use strict";(function(root){function freeze(value){if(value&&typeof value==="object")'
             '{Object.values(value).forEach(freeze);Object.freeze(value);}return value;}'
-            f'root.AriadneJobIntelligenceContract=freeze({encoded});'
+            f'root.{name}=freeze({encoded});'
             '}(typeof globalThis!=="undefined"?globalThis:this));'
         ).encode("utf-8")
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "application/javascript; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_javascript(body)
+
+    def candidate_conversation_contract_manifest(self) -> None:
+        self.send_contract_manifest(CONVERSATION_CONTRACT_MANIFEST_PATH, "AriadneCandidateConversationContractManifest")
+
+    def job_intelligence_contract_manifest(self) -> None:
+        self.send_contract_manifest(JOB_INTELLIGENCE_CONTRACT_MANIFEST_PATH, "AriadneJobIntelligenceContract")
 
     def get_local_ocr_evidence(self, filename: str) -> None:
         safe_name = Path(filename).name
@@ -1098,141 +1076,6 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
-    def do_POST(self) -> None:  # noqa: N802 - required by the standard library
-        from src.conversation_events import CONTENT_TYPE, PATHS, SINK, encode
-        from src.runtime_cancellation import CANCEL, ExecutionCancelled, socket_cancellation
-        if (not getattr(self, "web_request", False) and urlparse(self.path).path in PATHS
-                and self.headers.get("Accept") == CONTENT_TYPE):
-            if not self.local_request_allowed():
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", CONTENT_TYPE)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            self.close_connection = True
-            cancellation = CANCEL.get() or socket_cancellation(self.connection)
-            cancel_token = CANCEL.set(cancellation)
-            sequence = 0
-            def send(event):
-                nonlocal sequence
-                cancellation.check()
-                sequence += 1
-                self.wfile.write(encode({**event, "seq": sequence}))
-                self.wfile.flush()
-            original = self.send_json
-            self.send_json = lambda status, payload: send({"type": "result", "status": int(status), "result": payload})
-            token = SINK.set(send)
-            try:
-                send({"type": "received"})
-                self._do_POST()
-            except (BrokenPipeError, ConnectionResetError, ExecutionCancelled):
-                cancellation.cancel()
-            except Exception:
-                try: self.send_json(500, {"error": "CONVERSATION_STREAM_FAILED", "persistence": "not_written"})
-                except (BrokenPipeError, ConnectionResetError, ExecutionCancelled): cancellation.cancel()
-            finally:
-                SINK.reset(token)
-                CANCEL.reset(cancel_token)
-                self.send_json = original
-            return
-        self._do_POST()
-
-    def _do_POST(self) -> None:
-        if urlparse(self.path).path == "/api/workspace":
-            if self.local_request_allowed():
-                self.handle_workspace()
-            return
-        parsed = urlparse(self.path)
-        if not self.local_request_allowed():
-            return
-        if parsed.path in LEGACY_PROVIDER_ACTION_PATHS:
-            self.legacy_provider_action_unavailable()
-            return
-        if parsed.path == "/api/runtime-check":
-            self.runtime_check()
-            return
-        if parsed.path == "/api/model-updates/verify":
-            self.verify_model_update()
-            return
-        if parsed.path in {f"/api/runtime-providers/{provider}/connection-check" for provider in BYOK_PROVIDERS}:
-            self.connect_external_provider(parsed.path.split("/")[3])
-            return
-        if parsed.path == "/api/runtime-providers/deepseek/connection-check":
-            self.connect_deepseek()
-            return
-        if parsed.path == "/api/ai-career-ingestion-config":
-            self.configure_ai_career_ingestion()
-            return
-        if parsed.path == "/api/local-vision-config":
-            self.configure_local_vision()
-            return
-        if parsed.path == "/api/local-ocr-capability":
-            self.local_ocr_capability()
-            return
-        if parsed.path == "/api/source-link-import":
-            self.import_source_link()
-            return
-        if parsed.path == "/api/text-candidate":
-            self.create_text_candidate()
-            return
-        if parsed.path == "/api/local-ocr":
-            self.run_local_ocr()
-            return
-        if parsed.path == "/api/local-candidate-extract":
-            self.extract_local_candidate_source()
-            return
-        if parsed.path == "/api/local-candidate-image-ocr":
-            self.extract_local_candidate_image()
-            return
-        if parsed.path == "/api/local-candidate-structure":
-            self.structure_local_candidate_proposal()
-            return
-        if parsed.path == "/api/local-job-extract":
-            self.extract_local_job_source()
-            return
-        if parsed.path == "/api/local-job-image-ocr":
-            self.extract_local_job_image()
-            return
-        if parsed.path == "/api/local-source-read":
-            self.read_local_source_for_model()
-            return
-        if parsed.path == "/api/candidate-model-structure":
-            self.structure_model_candidate_proposal()
-            return
-        if parsed.path == "/api/candidate-model-operation-state/delete":
-            self.delete_candidate_model_operation_state()
-            return
-        if parsed.path == "/api/candidate-conversation-turn":
-            self.run_candidate_conversation_turn()
-            return
-        if parsed.path == "/api/candidate-conversation-turn/cancel":
-            self.cancel_candidate_conversation_turn()
-            return
-        if parsed.path == "/api/job-conversation-turn":
-            self.run_job_conversation_turn()
-            return
-        if parsed.path == "/api/job-overview-turn":
-            self.run_job_overview_turn()
-            return
-        if parsed.path == "/api/personal-understanding-turn":
-            self.run_personal_understanding_turn()
-            return
-        if parsed.path == "/api/job-model-structure":
-            self.structure_model_job_proposal()
-            return
-        if parsed.path == "/api/career-document-extract":
-            self.extract_career_document_candidate()
-            return
-        prefix = "/api/jobs/"
-        suffix = "/application-status"
-        if parsed.path.startswith(prefix) and parsed.path.endswith(suffix):
-            job_id = parsed.path[len(prefix):-len(suffix)]
-            self.update_application_status(job_id)
-            return
-        self.send_json(HTTPStatus.NOT_FOUND, {"error": "route_not_found"})
 
     def runtime_options(self) -> None:
         """List current runtime choices without sending career material or an inference."""
@@ -1361,409 +1204,6 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
         self.send_json(200, {"ok": True, "provider": provider, "models": [model], "verified_model_id": model,
                             "network_call_made": True, "visual_pdf_pages_verified": 2, "structured_output_verified": True,
                             "career_data_sent": False})
-
-    def structure_model_candidate_proposal(self) -> None:
-        """Execute the qualified Candidate image/PDF adapter after explicit consent."""
-        claimed_operation_id = None
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > MAX_FILE_REQUEST_BYTES:
-                raise CandidateModelRuntimeError("candidate_model_request_size_invalid", "request")
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            validated_request = validate_candidate_model_request(payload)
-            claim_state, cached_result = self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").begin(validated_request.operation_id, validated_request.source_document["source_document_id"])
-            if claim_state == "COMPLETED":
-                self.send_json(HTTPStatus.OK, cached_result)
-                return
-            if claim_state == "ACTIVE":
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "candidate_model_execution_in_progress",
-                    "failure_layer": "idempotency",
-                    "network_call_made": False,
-                    "persistence": "not_written",
-                })
-                return
-            claimed_operation_id = validated_request.operation_id
-
-            def provider_call(api_key: str, provider_payload: dict) -> tuple[int, dict]:
-                try:
-                    return call_ariadne_model(api_key, provider_payload, response_limit=8_000_000)
-                except CodexTimeoutError as error:
-                    raise CandidateModelRuntimeError("codex_timeout", "transport", True, error.diagnostics) from error
-                except ValueError as error:
-                    code = "deepseek_response_too_large" if str(error) == "provider_response_too_large" else "deepseek_response_malformed"
-                    raise CandidateModelRuntimeError(code, "parsing", True) from error
-
-            result = execute_candidate_model_request(
-                payload,
-                self.runtime_api_key,
-                render_complete_pdf_pages,
-                provider_call,
-            )
-        except CandidateModelRuntimeError as error:
-            if claimed_operation_id:
-                self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").fail(claimed_operation_id)
-            status = HTTPStatus.PRECONDITION_REQUIRED if error.failure_layer == "credential" else HTTPStatus.BAD_GATEWAY if error.failure_layer in {"provider", "transport"} else HTTPStatus.UNPROCESSABLE_ENTITY
-            diagnostic = {"error": error.code, "failure_layer": error.failure_layer, "network_call_made": error.network_call_made, "diagnostics": error.diagnostics}
-            if not getattr(self, "web_request", False):
-                print(f"candidate_model_failure_diagnostic {json.dumps(diagnostic, ensure_ascii=False, sort_keys=True)}", flush=True)
-            self.send_json(status, {
-                "error": error.code,
-                "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made,
-                "diagnostics": error.diagnostics,
-                "persistence": "not_written",
-            })
-            return
-        except HTTPError as error:
-            if claimed_operation_id:
-                self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").fail(claimed_operation_id)
-            layer = "credential" if error.code in {401, 403} else "model" if error.code == 404 else "provider"
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "deepseek_provider_http_error",
-                "failure_layer": layer,
-                "provider_http_status": error.code,
-                "network_call_made": True,
-                "persistence": "not_written",
-            })
-            return
-        except (URLError, TimeoutError, OSError):
-            if claimed_operation_id:
-                self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").fail(claimed_operation_id)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "deepseek_network_error",
-                "failure_layer": "transport",
-                "network_call_made": True,
-                "persistence": "not_written",
-            })
-            return
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            if claimed_operation_id:
-                self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").fail(claimed_operation_id)
-            self.send_json(HTTPStatus.BAD_REQUEST, {
-                "error": "candidate_model_request_invalid",
-                "failure_layer": "request",
-                "network_call_made": False,
-                "persistence": "not_written",
-            })
-            return
-        if not self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").succeed(claimed_operation_id, result):
-            self.send_json(HTTPStatus.CONFLICT, {
-                "error": "candidate_model_processing_run_stale",
-                "failure_layer": "idempotency",
-                "network_call_made": True,
-                "persistence": "not_written",
-            })
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    @local_attachment_scope("CANDIDATE")
-    def run_candidate_conversation_turn(self) -> None:
-        """Run one qualified Candidate turn without UI or persistence semantics."""
-        execution_id = None
-        generation = None
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > ATTACHMENTS_REQUEST_LIMIT:
-                raise CandidateConversationRuntimeError("REQUEST_SIZE_INVALID", "request")
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            from src.conversation_delivery import domain_payload
-            validated = validate_candidate_conversation_request(domain_payload(payload))
-            execution_id, generation = validated.execution_id, validated.generation
-            if not self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").begin(execution_id, generation):
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "TURN_ALREADY_ACTIVE", "failure_layer": "generation",
-                    "network_call_made": False, "persistence": "not_written",
-                })
-                return
-
-            def provider_call(api_key: str, provider_payload: dict) -> tuple[int, dict]:
-                try:
-                    return call_ariadne_model(api_key, provider_payload, response_limit=2_000_000)
-                except ValueError as error:
-                    raise CandidateConversationRuntimeError("MALFORMED_RESPONSE", "parsing", True) from error
-
-            result = execute_candidate_conversation_request(payload, self.runtime_api_key, provider_call)
-            if not self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").accept(execution_id, generation):
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "CANCELLED_TURN", "failure_layer": "generation",
-                    "network_call_made": True, "persistence": "not_written",
-                    "provider_request_may_have_completed": True,
-                })
-                return
-        except CandidateConversationRuntimeError as error:
-            if execution_id and generation:
-                self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            safe_diagnostics = candidate_conversation_failure_diagnostics(error)
-            print(
-                "candidate_conversation_failure "
-                f"provider_called={str(error.network_call_made).lower()} "
-                f"stage={error.failure_layer} "
-                f"error_code={error.code} field_category={safe_diagnostics.get('field_category', 'unknown')} "
-                f"action_type={safe_diagnostics.get('action_type', 'unknown')} assistant_copy_source=NONE",
-                flush=True,
-            )
-            status = HTTPStatus.PRECONDITION_REQUIRED if error.failure_layer == "credential" else HTTPStatus.BAD_GATEWAY if error.failure_layer in {"provider", "transport"} else HTTPStatus.UNPROCESSABLE_ENTITY
-            self.send_json(status, {
-                "error": error.code, "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made, "diagnostics": safe_diagnostics,
-                "persistence": "not_written",
-            })
-            return
-        except HTTPError as error:
-            if execution_id and generation:
-                self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            layer = "credential" if error.code in {401, 403} else "model" if error.code == 404 else "provider"
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "PROVIDER_HTTP_ERROR", "failure_layer": layer,
-                "provider_http_status": error.code, "network_call_made": True,
-                "persistence": "not_written",
-            })
-            return
-        except (URLError, TimeoutError, OSError):
-            if execution_id and generation:
-                self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "PROVIDER_TRANSPORT_ERROR", "failure_layer": "transport",
-                "network_call_made": True, "persistence": "not_written",
-            })
-            return
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            if execution_id and generation:
-                self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            self.send_json(HTTPStatus.BAD_REQUEST, {
-                "error": "REQUEST_INVALID", "failure_layer": "request",
-                "network_call_made": False, "persistence": "not_written",
-            })
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    @local_attachment_scope("JOB_OVERVIEW")
-    def run_job_overview_turn(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= ATTACHMENTS_REQUEST_LIMIT:
-                raise JobOverviewError("JOB_OVERVIEW_REQUEST_SIZE_INVALID", "request")
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            result = execute_job_overview(payload, self.runtime_api_key,
-                lambda key, body: call_ariadne_model(key, body, response_limit=2_000_000))
-        except JobOverviewError as error:
-            self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": error.code, "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made, "persistence": "not_written"})
-            return
-        except (HTTPError, URLError, TimeoutError, OSError):
-            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": "JOB_OVERVIEW_PROVIDER_TRANSPORT_ERROR", "network_call_made": True, "persistence": "not_written"})
-            return
-        except (ValueError, TypeError, UnicodeDecodeError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "JOB_OVERVIEW_REQUEST_INVALID", "network_call_made": False, "persistence": "not_written"})
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    @local_attachment_scope("PERSONAL")
-    def run_personal_understanding_turn(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= ATTACHMENTS_REQUEST_LIMIT:
-                raise PersonalUnderstandingError("PERSONAL_REQUEST_SIZE_INVALID", "request")
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            result = execute_personal_understanding(payload, self.runtime_api_key,
-                lambda key, body: call_ariadne_model(key, body, response_limit=2_000_000))
-        except PersonalUnderstandingError as error:
-            self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": error.code, "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made, "persistence": "not_written"})
-            return
-        except (HTTPError, URLError, TimeoutError, OSError):
-            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": "PERSONAL_PROVIDER_TRANSPORT_ERROR", "network_call_made": True, "persistence": "not_written"})
-            return
-        except (ValueError, TypeError, UnicodeDecodeError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "PERSONAL_REQUEST_INVALID", "network_call_made": False, "persistence": "not_written"})
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    @local_attachment_scope("JOB")
-    def run_job_conversation_turn(self) -> None:
-        """Run one Job Intelligence turn; browser persistence remains authoritative."""
-        execution_id = None
-        generation = None
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > ATTACHMENTS_REQUEST_LIMIT:
-                raise JobConversationRuntimeError("REQUEST_SIZE_INVALID", "request")
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            from src.conversation_delivery import domain_payload
-            validated = validate_job_conversation_request(domain_payload(payload))
-            execution_id, generation = validated.execution_id, validated.generation
-            if not self.execution_registry("JOB_CONVERSATION_EXECUTIONS").begin(execution_id, generation):
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "TURN_ALREADY_ACTIVE", "failure_layer": "generation",
-                    "network_call_made": False, "persistence": "not_written",
-                })
-                return
-
-            def provider_call(api_key: str, provider_payload: dict) -> tuple[int, dict]:
-                try:
-                    return call_ariadne_model(api_key, provider_payload, response_limit=2_000_000)
-                except ValueError as error:
-                    raise JobConversationRuntimeError("MALFORMED_RESPONSE", "parsing", True) from error
-
-            result = execute_job_conversation_request(payload, self.runtime_api_key, provider_call)
-            if not self.execution_registry("JOB_CONVERSATION_EXECUTIONS").accept(execution_id, generation):
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "CANCELLED_TURN", "failure_layer": "generation",
-                    "network_call_made": True, "persistence": "not_written",
-                })
-                return
-        except JobConversationRuntimeError as error:
-            if execution_id and generation:
-                self.execution_registry("JOB_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            print(
-                "job_conversation_failure "
-                f"provider_called={str(error.network_call_made).lower()} "
-                f"stage={error.failure_layer} "
-                f"error_code={error.code} assistant_copy_source=NONE",
-                flush=True,
-            )
-            status = HTTPStatus.PRECONDITION_REQUIRED if error.failure_layer == "credential" else HTTPStatus.BAD_GATEWAY if error.failure_layer in {"provider", "transport", "model"} else HTTPStatus.UNPROCESSABLE_ENTITY
-            self.send_json(status, {
-                "error": error.code,
-                "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made,
-                "persistence": "not_written",
-            })
-            return
-        except HTTPError as error:
-            if execution_id and generation:
-                self.execution_registry("JOB_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "PROVIDER_HTTP_ERROR",
-                "failure_layer": "credential" if error.code in {401, 403} else "provider",
-                "provider_http_status": error.code,
-                "network_call_made": True,
-                "persistence": "not_written",
-            })
-            return
-        except (URLError, TimeoutError, OSError):
-            if execution_id and generation:
-                self.execution_registry("JOB_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": "PROVIDER_TRANSPORT_ERROR", "failure_layer": "transport", "network_call_made": True, "persistence": "not_written"})
-            return
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            if execution_id and generation:
-                self.execution_registry("JOB_CONVERSATION_EXECUTIONS").fail(execution_id, generation)
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "REQUEST_INVALID", "failure_layer": "request", "network_call_made": False, "persistence": "not_written"})
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    def structure_model_job_proposal(self) -> None:
-        """Run one qualified Job Model Import with technical preparation and optional source images."""
-        claimed_operation_id = None
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > MAX_IMAGE_BATCH_REQUEST_BYTES:
-                raise JobModelRuntimeError("job_model_request_size_invalid", "request")
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            validated = validate_job_model_request(payload)
-            claim_state, cached_result = self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").begin(validated.operation_id, validated.source_document["source_document_id"])
-            if claim_state == "COMPLETED":
-                self.send_json(HTTPStatus.OK, cached_result)
-                return
-            if claim_state == "ACTIVE":
-                self.send_json(HTTPStatus.CONFLICT, {
-                    "error": "job_model_execution_in_progress", "failure_layer": "idempotency",
-                    "network_call_made": False, "persistence": "not_written",
-                })
-                return
-            claimed_operation_id = validated.operation_id
-
-            def provider_call(api_key: str, provider_payload: dict) -> tuple[int, dict]:
-                print(f"job_model_import_provider_call model={provider_payload['model']}", flush=True)
-                try:
-                    return call_ariadne_model(api_key, provider_payload, response_limit=2_000_000)
-                except ValueError as error:
-                    code = "deepseek_response_too_large" if str(error) == "provider_response_too_large" else "deepseek_response_malformed"
-                    raise JobModelRuntimeError(code, "parsing", True) from error
-
-            result = execute_job_model_request(payload, self.runtime_api_key, provider_call)
-        except JobModelRuntimeError as error:
-            if claimed_operation_id:
-                self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").fail(claimed_operation_id)
-            status = HTTPStatus.PRECONDITION_REQUIRED if error.failure_layer == "credential" else HTTPStatus.BAD_GATEWAY if error.failure_layer in {"provider", "transport", "model"} else HTTPStatus.UNPROCESSABLE_ENTITY
-            self.send_json(status, {
-                "error": error.code, "failure_layer": error.failure_layer,
-                "network_call_made": error.network_call_made, "persistence": "not_written",
-            })
-            return
-        except HTTPError as error:
-            if claimed_operation_id:
-                self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").fail(claimed_operation_id)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "deepseek_provider_http_error", "failure_layer": "credential" if error.code in {401, 403} else "provider",
-                "provider_http_status": error.code, "network_call_made": True, "persistence": "not_written",
-            })
-            return
-        except (URLError, TimeoutError, OSError):
-            if claimed_operation_id:
-                self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").fail(claimed_operation_id)
-            self.send_json(HTTPStatus.BAD_GATEWAY, {
-                "error": "deepseek_network_error", "failure_layer": "transport",
-                "network_call_made": True, "persistence": "not_written",
-            })
-            return
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            if claimed_operation_id:
-                self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").fail(claimed_operation_id)
-            self.send_json(HTTPStatus.BAD_REQUEST, {
-                "error": "job_model_request_invalid", "failure_layer": "request",
-                "network_call_made": False, "persistence": "not_written",
-            })
-            return
-        if not self.execution_registry("JOB_MODEL_IMPORT_EXECUTIONS").succeed(claimed_operation_id, result):
-            self.send_json(HTTPStatus.CONFLICT, {
-                "error": "job_model_processing_run_stale", "failure_layer": "idempotency",
-                "network_call_made": True, "persistence": "not_written",
-            })
-            return
-        self.send_json(HTTPStatus.OK, result)
-
-    def cancel_candidate_conversation_turn(self) -> None:
-        """Invalidate one generation; this does not promise Provider-side abort."""
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > 2_000:
-                raise ValueError
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            if set(payload) != {"execution_id", "generation"}:
-                raise ValueError
-            execution_id = str(payload["execution_id"]).strip()
-            generation = str(payload["generation"]).strip()
-            if not execution_id or not generation:
-                raise ValueError
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "TURN_CANCEL_REQUEST_INVALID", "network_call_made": False})
-            return
-        invalidated = self.execution_registry("CANDIDATE_CONVERSATION_EXECUTIONS").cancel(execution_id, generation)
-        self.send_json(HTTPStatus.OK, {
-            "execution_id": execution_id, "generation": generation,
-            "state": "CANCELLED" if invalidated else "NOT_ACTIVE",
-            "working_mutation": "NONE", "provider_abort_guaranteed": False,
-            "persistence": "not_written", "network_call_made": False,
-        })
-
-    def delete_candidate_model_operation_state(self) -> None:
-        """Forget consent-scoped server idempotency state during source hard delete."""
-        try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if content_length <= 0 or content_length > 1_000:
-                raise ValueError
-            body = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            source_id = str(body["source_document_id"]).strip()
-            if not source_id.startswith("source-candidate-") or len(source_id) > 180:
-                raise ValueError
-        except (KeyError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "candidate_model_source_invalid", "network_call_made": False})
-            return
-        cleared = self.execution_registry("CANDIDATE_MODEL_EXECUTIONS").forget_source(source_id)
-        self.send_json(HTTPStatus.OK, {"source_document_id": source_id, "operation_states_cleared": cleared, "network_call_made": False})
 
     def qwen_runtime_connection_check(self) -> None:
         """Forward one approved Qwen synthetic image check from the local process only."""
@@ -2584,48 +2024,6 @@ class JobRadarHandler(SimpleHTTPRequestHandler):
                 return
             row = connection.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
         self.send_json(HTTPStatus.OK, {"job": job_payload(row)})
-
-    def handle_workspace(self) -> None:
-        from src.workspace_storage import WorkspaceStorage, WorkspaceError
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 256 * 1024 * 1024 or self.headers.get_content_type() != "application/json":
-                raise WorkspaceError("WORKSPACE_REQUEST_INVALID")
-            request = json.loads(self.rfile.read(length))
-            library = WorkspaceStorage()
-            workspace, database = request["workspace"], request["database"]
-            action = request["action"]
-            if action == "status":
-                result = library.status(workspace, database)
-            elif action == "read":
-                result = library.read(workspace, database, request["stores"], include_blobs=not request.get("metadata_only", False))
-            elif action == "get":
-                result = library.read_record(workspace, database, request["store"], request["key"])
-            elif action == "batch_get":
-                result = library.read_records(workspace, database, request["store"], request["keys"])
-            elif action == "query":
-                result = library.query_records(workspace, database, request["store"],
-                    job_context_id=request.get("job_context_id"), metadata_only=request.get("metadata_only", False))
-            elif action == "stage_blob":
-                result = library.stage_blob(workspace, request["value"], request.get("filename"))
-            elif action == "blob":
-                result = library.blob(workspace, request["entry"])
-            elif action == "commit":
-                result = library.commit(workspace, database, request["expected"], request["writes"], initialize=request.get("initialize", False), transaction_id=request["transaction_id"])
-            else:
-                raise WorkspaceError("WORKSPACE_ACTION_INVALID")
-            self.send_json(HTTPStatus.OK, result)
-        except WorkspaceError as error:
-            # Only operation identifiers, never source names, IDs or content.
-            from src.workspace_storage import CONTRACT
-            self.log_message("workspace_error code=%s action=%s database=%s", error.code,
-                             action if "action" in locals() and isinstance(action, str) and action in {"status", "read", "get", "batch_get", "query", "blob", "stage_blob", "commit"} else "invalid",
-                             database if "database" in locals() and isinstance(database, str) and database in CONTRACT["databases"] else "invalid")
-            self.send_json(error.status, {"error": error.code})
-        except (ValueError, KeyError, TypeError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "WORKSPACE_REQUEST_INVALID"})
-        except OSError:
-            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "WORKSPACE_STORAGE_UNAVAILABLE"})
 
     def send_json(self, status: HTTPStatus, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

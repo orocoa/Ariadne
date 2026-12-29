@@ -30,4 +30,10 @@ def render_context(value):
 
     for key, item in value.items():
         visit(item, 0, key)
-    return "\n".join(lines) + "\n"
+    result = "\n".join(lines) + "\n"
+    # Retain the already sanitized semantic document for native context sync.
+    # Web requests remain plain Markdown, without local filesystem imports.
+    from src.codex_conversations import CURRENT
+    conversation = CURRENT.get()
+    if conversation: conversation.documents[result] = value
+    return result

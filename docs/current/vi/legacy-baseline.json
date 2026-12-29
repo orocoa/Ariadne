@@ -436,7 +436,7 @@
     "public/styles.css | css | input | border: 1px solid #bec6bf": 1,
     "public/styles.css | css | select | border: 1px solid #bec6bf": 1,
     "public/styles.css | glyph | .add-model-provider-menu button[aria-selected=\"true\"]::after | \"✓\"": 1,
-    "public/v1-pages.js | markup-glyph | ×": 1,
+    "public/page-navigation.js | markup-glyph | ×": 1,
     "public/v1-pages.js | markup-glyph | ＋": 2,
     "public/workspace-about.css | css | .v1-about-copy h1 span | color: #7a7f89": 1,
     "public/about.css | font-family | .about-local code | ui-monospace, monospace": 1,

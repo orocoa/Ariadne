@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const R = createRequire(import.meta.url)('../public/source-retrieval-domain.js');
+const source = id => ({ source_document_id: id, material_type: 'JOB', local_reference: 'saved:' + id, content_hash: 'sha256:' + id });
+const artifact = (id, text) => ({ source_document_id: id, payload: { document_blocks: [{ page: 2, text }] } });
+const request = { mode: 'model', purpose: 'GROUNDING_VERIFICATION', requested_source_document_ids: ['a', 'b'],
+  source_documents: [source('a'), source('b')], query_terms: ['TARGET'], extraction_artifacts: [artifact('a', 'Existing TARGET evidence')] };
+const tail = 'Introductory context. '.repeat(90) + 'TAIL_TARGET_742 is the requested evidence.';
+const [excerpt] = R.boundedSelections([{ source_document_id: 'a', text: tail }], ['tail_target_742']);
+assert(excerpt.text.includes('TAIL_TARGET_742'));
+assert(tail.includes(excerpt.text), 'quotes must preserve exact original bytes/text');
+assert(excerpt.text.length <= R.POLICY.max_excerpt_characters);
+const unicode = '😀'.repeat(900) + 'ＴＡＲＧＥＴ evidence at the end';
+const [fullwidth] = R.boundedSelections([{ source_document_id: 'a', text: unicode }], ['target']);
+assert(fullwidth.text.includes('ＴＡＲＧＥＴ'));
+assert(!/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(fullwidth.text));
+const reads = [];
+const mixed = await R.retrieve({ ...request, raw_text_reader: async entry => {
+  reads.push(entry.source_document_id); return { content_hash: entry.content_hash, extracted_text: 'Raw TARGET evidence for ' + entry.source_document_id };
+} });
+assert.deepEqual(reads, ['b']);
+assert.equal(mixed.method, 'MIXED');
+assert.deepEqual(mixed.excerpts.map(entry => entry.source_document_id), ['a', 'b']);
+assert.equal(mixed.coverage.complete, true);
+assert.deepEqual(mixed.missing_source_document_ids, []);
+const missing = await R.retrieve({ ...request, raw_text_reader: async () => { throw Error('source unavailable'); } });
+assert.deepEqual(missing.missing_source_document_ids, ['b']);
+assert.equal(missing.coverage.complete, false);
+assert.equal(missing.coverage.unavailable_sources, 1);
+const empty = await R.retrieve({ ...request, raw_text_reader: async entry => ({ content_hash: entry.content_hash, extracted_text: '' }) });
+assert.deepEqual(empty.missing_source_document_ids, ['b']);
+await assert.rejects(R.retrieve({ ...request, raw_text_reader: async () => ({ content_hash: 'changed', extracted_text: 'TARGET' }) }), /SOURCE_PROVENANCE_FAILURE/);
+const many = Array.from({ length: 15 }, (_, index) => source(String(index)));
+const capped = await R.retrieve({ ...request, requested_source_document_ids: many.map(x => x.source_document_id), source_documents: many,
+  extraction_artifacts: many.map(x => artifact(x.source_document_id, 'TARGET '.repeat(180))) });
+assert.equal(capped.coverage.requested_sources, 15);
+assert(capped.coverage.omitted_sources > 0 && !capped.coverage.complete);
+assert.deepEqual(capped.missing_source_document_ids, [], 'budget omission is distinct from an unavailable source');
+assert(capped.provider_view.reduce((sum, entry) => sum + entry.text.length, 0) <= R.POLICY.max_total_characters);
+assert(capped.provider_view.every(entry => !('source_document_id' in entry)));
+console.log('Source retrieval PASS: matching tail, exact Unicode quotes, mixed sources, missing/empty/corrupt sources and honest bounded coverage');

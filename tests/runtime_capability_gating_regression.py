@@ -70,7 +70,8 @@ assert runtime_payload["network_call_made"] is False
 assert runtime_payload["career_data_sent"] is False
 
 post_source = inspect.getsource(app.JobRadarHandler._do_POST)
-assert post_source.index("parsed.path in LEGACY_PROVIDER_ACTION_PATHS") < post_source.index('parsed.path == "/api/runtime-check"')
+assert post_source.index("path in self.legacy_provider_action_paths") < post_source.index("method = self.post_routes.get(path)")
+assert app.POST_ROUTES["/api/runtime-check"] == "runtime_check"
 for forbidden_dispatch in (
     "self.preflight_deepseek_text()",
     "self.preflight_deepseek_document()",
@@ -79,5 +80,6 @@ for forbidden_dispatch in (
     "self.run_vision_extraction()",
 ):
     assert forbidden_dispatch not in post_source
+    assert forbidden_dispatch.removeprefix("self.").removesuffix("()") not in app.POST_ROUTES.values()
 
 print("runtime_capability_gating_python=pass")

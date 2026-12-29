@@ -13,14 +13,17 @@
   const awaitingReplies = new WeakSet();
   const renderedKeys = new WeakMap();
   const renderedNodes = new WeakMap();
+  const readingTargets = new WeakSet();
   const reveals = new WeakMap();
+  const drafts = new WeakMap();
+  const runningForms = new WeakSet();
   let outputModule;
   function withOutput(callback) {
     if (!globalThis.document?.createElement) return;
     if (!outputModule) outputModule = new Promise(resolve => {
       const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "/conversation-output.css?v=3"; document.head.append(css);
       if (globalThis.AriadneConversationOutput) { resolve(globalThis.AriadneConversationOutput); return; }
-      const script = document.createElement("script"); script.src = "/conversation-output.js?v=5";
+      const script = document.createElement("script"); script.src = "/conversation-output.js?v=rareui-20261018";
       script.onload = () => resolve(globalThis.AriadneConversationOutput);
       script.onerror = () => resolve(null);
       document.head.append(script);
@@ -87,16 +90,26 @@
 
   function takeDraft(input) {
     const text = input.value;
+    globalThis.AriadneConversationControl?.takenDraft(input.closest?.("form"), text);
     let edited = false, finished = false;
     const onInput = () => { edited = true; };
     input.value = "";
+    input.dispatchEvent?.(new Event("input", { bubbles: true }));
     input.addEventListener("input", onInput);
-    return { text, finish(restore = false) {
+    const form = input.closest?.("form");
+    const draft = { text, finish(restore = false) {
       if (finished) return;
       finished = true;
+      if (form && drafts.get(form) === draft) drafts.delete(form);
       input.removeEventListener("input", onInput);
-      if (restore && !edited && input.value === "") input.value = text;
+      if (restore && globalThis.AriadneConversationControl?.recoverDraft?.(form, edited)) return;
+      if (restore && !edited && input.value === "") {
+        input.value = text;
+        input.dispatchEvent?.(new Event("input", { bubbles: true }));
+      }
     } };
+    if (form) drafts.set(form, draft);
+    return draft;
   }
 
   function revealReply(target, bubble, key, previous = null) {
@@ -157,7 +170,7 @@
             || composing || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         if (event.repeat || input.disabled || input.readOnly || form.closest("[inert]")
-            || form.getAttribute("aria-busy") === "true" || !input.value.trim() || !send || send.disabled) return;
+            || (!input.value.trim() && !globalThis.AriadneConversationAttachments?.draft?.(form)?.files.length) || !send || send.disabled) return;
         form.requestSubmit(send);
       });
       if (send) field.append(send);
@@ -185,50 +198,8 @@
         while (dock.nextElementSibling) dock.append(dock.nextElementSibling);
       }
 
-      const handle = doc.createElement("div");
-      handle.className = "v1-composer-resize";
-      handle.tabIndex = 0;
-      handle.setAttribute("role", "separator");
-      handle.setAttribute("aria-orientation", "horizontal");
-      handle.setAttribute("aria-label", "调整输入框高度");
-      handle.title = "上下拖动调整高度；方向键微调，Home 恢复";
-      if (input.id) handle.setAttribute("aria-controls", input.id);
-      field.append(handle);
-      const minimum = parseFloat(view.getComputedStyle(input).minHeight) || 44;
-      let chosenHeight = minimum, drag = null;
-      function setHeight(value) {
-        const viewportHeight = view.visualViewport?.height || view.innerHeight;
-        const history = pane.querySelector(".v1-conversation-scroll, .v1-workspace-history");
-        const available = history?.clientHeight > 0 ? history.clientHeight + input.getBoundingClientRect().height - 80 : Infinity;
-        const maximum = Math.max(minimum, Math.min(320, viewportHeight * .4, available));
-        chosenHeight = Math.round(Math.max(minimum, Math.min(maximum, value)));
-        input.style.height = `${chosenHeight}px`;
-        handle.setAttribute("aria-valuemin", String(minimum));
-        handle.setAttribute("aria-valuemax", String(Math.floor(maximum)));
-        handle.setAttribute("aria-valuenow", String(chosenHeight));
-      }
-      handle.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        handle.focus({ preventScroll: true });
-        drag = { pointer: event.pointerId, y: event.clientY, height: input.getBoundingClientRect().height };
-        handle.setPointerCapture(event.pointerId);
-      });
-      handle.addEventListener("pointermove", (event) => {
-        if (drag?.pointer === event.pointerId) setHeight(drag.height + drag.y - event.clientY);
-      });
-      const stopDrag = () => { drag = null; };
-      handle.addEventListener("pointerup", stopDrag);
-      handle.addEventListener("pointercancel", stopDrag);
-      handle.addEventListener("lostpointercapture", stopDrag);
-      handle.addEventListener("keydown", (event) => {
-        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        setHeight(event.key === "Home" ? minimum : event.key === "End" ? Infinity : chosenHeight + (event.key === "ArrowUp" ? 20 : -20));
-      });
-      view.addEventListener("resize", () => setHeight(chosenHeight));
-      view.visualViewport?.addEventListener("resize", () => setHeight(chosenHeight));
-      setHeight(minimum);
+      globalThis.AriadneAIComposer?.mount(form);
+      globalThis.AriadneConversationControl?.mount(form);
     });
   }
 
@@ -246,12 +217,13 @@
       .trim();
   }
 
-  function renderMessages(target, messages, { empty_text: emptyText, text_for: textFor = (message) => message.content ?? message.text, find_messages = messages, reveal_message = null } = {}) {
+  function renderMessages(target, messages, { empty_text: emptyText, text_for: textFor = (message) => message.content ?? message.text } = {}) {
     if (!target) return;
     const previousCount = renderedCounts.get(target) || 0;
     const scroll = target.closest?.(".v1-conversation-scroll, .v1-workspace-history");
     const previousTop = scroll?.scrollTop || 0, previousHeight = scroll?.scrollHeight || 0;
     const readingHistory = scroll && previousCount > 0 && previousTop + scroll.clientHeight < previousHeight - 32;
+    if (readingHistory) readingTargets.add(target); else readingTargets.delete(target);
     const previousEnds = renderedEnds.get(target);
     const first = messages.length ? textFor(messages[0]) : "", last = messages.length ? textFor(messages.at(-1)) : "";
     const occurrences = new Map();
@@ -278,7 +250,8 @@
           const node = doc.createElement(role === "USER" ? "p" : "div");
           node.className = `v1-conversation-message ${role === "USER" ? "user" : "assistant"}`;
           node.textContent = text;
-          if (previousCount > 0 && !oldKeySet.has(key)) node.classList.add("is-entering");
+          const streamedReply = target.dataset?.liveReply === "true" && role === "ASSISTANT" && index === messages.length - 1;
+          if (previousCount > 0 && !oldKeySet.has(key) && !streamedReply) node.classList.add("is-entering");
           record = { node, text, role };
         } else {
           // Domain callers append evidence after this function. Rebuild those
@@ -290,6 +263,16 @@
           }
         }
         record.node.dataset.messageKey = key;
+        record.node.classList.toggle("has-failure", Boolean(message.failure));
+        if (message.failure) {
+          const notice = doc.createElement("small"); notice.className = "personal-meta";
+          notice.textContent = message.failure;
+          const retry = doc.createElement("button"); retry.type = "button"; retry.className = "personal-text-button";
+          retry.textContent = doc.documentElement.lang?.startsWith("en") ? "Retry" : "重试";
+          retry.addEventListener("click", () => target.dispatchEvent(new doc.defaultView.CustomEvent("ariadne-retry", { detail: { text }, bubbles: true })));
+          const actions = doc.createElement("span"); actions.className = "v1-conversation-failure";
+          actions.append(notice, retry); record.node.append(actions);
+        }
         next.set(key, record);
         if (target.children[index] !== record.node) target.insertBefore(record.node, target.children[index] || null);
       });
@@ -315,13 +298,15 @@
       scroll.scrollTop = previousTop + (prepended ? scroll.scrollHeight - previousHeight : 0);
     } else if (scroll) scroll.scrollTop = scroll.scrollHeight;
     else target.lastElementChild?.scrollIntoView?.({ block: "nearest" });
-    globalThis.AriadneContentFind?.messages(target, messages, textFor, { all: find_messages, reveal: reveal_message });
     const lastKey = keys.at(-1);
     const continuing = previousReveal && previousReveal.key === lastKey;
     const newReply = awaitingReplies.has(target) && messages.at(-1)?.role === "ASSISTANT" && !oldKeySet.has(lastKey);
     if (continuing || newReply) {
       awaitingReplies.delete(target);
-      if (target.dataset?.liveReply === "true") delete target.dataset.liveReply;
+      if (target.dataset?.liveReply === "true") {
+        target.dispatchEvent?.(new target.ownerDocument.defaultView.Event("ariadne-conversation-reply-settled"));
+        delete target.dataset.liveReply;
+      }
       else revealReply(target, target.lastElementChild, lastKey, continuing ? previousReveal : null);
     }
     withOutput(api => {
@@ -330,19 +315,33 @@
     globalThis.AriadneConversationAttachments?.decorate?.(target, messages);
   }
 
-  function setExecutionState({ form, status = null, active, copy = "" }) {
+  function setExecutionState({ form, status = null, active, copy = "", success = false, error = null }) {
     withOutput(api => api.execution({ form, active }));
     form?.setAttribute?.("aria-busy", String(Boolean(active)));
     const submit = form?.querySelector?.('button[type="submit"]');
     const textarea = form?.querySelector?.("textarea");
     const target = form?.closest?.(".v1-conversation-pane, .v1-ariadne-pane")?.querySelector(".v1-conversation-messages");
     if (target) { if (active) awaitingReplies.add(target); else awaitingReplies.delete(target); }
+    if (active && form) runningForms.add(form);
+    if (!active) {
+      // Validation and persistence have finished. Draft, files, feedback and
+      // queue control all consume this same final result before releasing work.
+      const settled = globalThis.AriadneConversationTurnTransport?.settle(form, success, error);
+      if (settled !== undefined || drafts.has(form) || runningForms.has(form)) {
+        const completed = settled ?? success;
+        drafts.get(form)?.finish(!completed);
+        globalThis.AriadneConversationControl?.outcome(form, completed);
+        runningForms.delete(form);
+      }
+    }
+    if (!active && target?.ownerDocument?.defaultView?.Event) target.dispatchEvent?.(new target.ownerDocument.defaultView.Event("ariadne-conversation-reply-settled"));
     if (status && ProcessingIndicator) ProcessingIndicator.set(status, { active: Boolean(active), copy, state: active ? "WAITING" : copy ? "TERMINAL" : "IDLE" });
     else if (status) status.textContent = copy;
-    if (submit && ProcessingIndicator?.setButton) ProcessingIndicator.setButton(submit, { active: Boolean(active) });
+    if (submit && ProcessingIndicator?.setButton) ProcessingIndicator.setButton(submit, { active: Boolean(active) && !globalThis.AriadneConversationControl });
     else if (submit) submit.classList.toggle("is-loading", Boolean(active));
     if (submit) submit.disabled = Boolean(active);
     if (textarea) textarea.setAttribute("aria-busy", String(Boolean(active)));
+    globalThis.AriadneConversationControl?.execution(form, Boolean(active));
     const view = form?.ownerDocument?.defaultView;
     if (view?.parent && view.parent !== view) {
       view.parent.postMessage({ type: "ariadne-conversation-execution-state", active: Boolean(active) }, view.location.origin);
@@ -351,9 +350,11 @@
 
   function settle({ form, messages, focus = true }) {
     const scroll = messages?.closest?.(".v1-conversation-scroll, .v1-workspace-history");
-    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    if (scroll) { if (!readingTargets.has(messages)) scroll.scrollTop = scroll.scrollHeight; }
     else messages?.lastElementChild?.scrollIntoView?.({ block: "nearest" });
-    if (focus) form?.querySelector?.("textarea")?.focus?.({ preventScroll: true });
+    const doc = form?.ownerDocument, current = doc?.activeElement;
+    const occupied = current && current !== doc.body && current !== doc.documentElement && current !== form.querySelector?.('button[type="submit"]') && !current.hidden;
+    if (focus && !occupied) form?.querySelector?.("textarea")?.focus?.({ preventScroll: true });
   }
 
   function waitForIndicatorPaint(milliseconds = 0) {
@@ -362,6 +363,11 @@
   }
 
   if (globalThis.document) {
+    const composerCSS = document.createElement("link"); composerCSS.rel = "stylesheet"; composerCSS.href = "/ai-composer.css?v=consent-once-20261110&layout=20261111";
+    composerCSS.onload = () => {
+      const composerScript = document.createElement("script"); composerScript.src = "/ai-composer.js?v=consent-once-20261110"; document.head.append(composerScript);
+    };
+    document.head.append(composerCSS);
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => enhanceComposers(), { once: true });
     else enhanceComposers();
   }

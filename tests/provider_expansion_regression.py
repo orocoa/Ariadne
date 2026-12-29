@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import app
+from src import model_http
 from src import byok_providers as providers
 from src.model_settings import envelope
 from src.runtime_binding import adapter_for
@@ -116,7 +117,7 @@ class ProvidersTest(unittest.TestCase):
                         return Response(response_for(index, fixture, config['model']))
                     with patch.object(providers.HTTP, 'open', transport), \
                          patch.object(app, 'read_deepseek_key', side_effect=AssertionError('ambient fallback')), \
-                         patch.object(app, 'render_complete_pdf_pages', return_value=[('1', b'page-one'), ('2', b'page-two'), ('3', b'page-three')]):
+                         patch.object(model_http, 'render_complete_pdf_pages', return_value=[('1', b'page-one'), ('2', b'page-two'), ('3', b'page-three')]):
                         status, _, result = invoke(WebApplication([ORIGIN]), '/api/' + route, value, HTTP_X_ARIADNE_PROVIDER=provider)
                     self.assertEqual(status, 200, result)
                     self.assertEqual(len(seen), 1)
@@ -150,7 +151,7 @@ class ProvidersTest(unittest.TestCase):
                     self.assertEqual(payload['response_format'], {'type': 'json_object'})
                     return Response(result)
                 with patch.object(providers.HTTP, 'open', transport), \
-                     patch.object(app, 'render_complete_pdf_pages', return_value=[('1', b'one'), ('2', b'two')]):
+                     patch.object(model_http, 'render_complete_pdf_pages', return_value=[('1', b'one'), ('2', b'two')]):
                     actual, _, response = invoke(WebApplication([ORIGIN]), f'/api/runtime-providers/{provider}/connection-check',
                                                  {'api_key': KEY, 'confirmed': True}, HTTP_X_ARIADNE_PROVIDER=provider)
                 self.assertEqual(actual, status, response)

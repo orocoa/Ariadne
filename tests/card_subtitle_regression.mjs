@@ -1,7 +1,8 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const pages = fs.readFileSync(new URL("../public/v1-pages.js", import.meta.url), "utf8");
+const pages = readPageSource();
 const styles = fs.readFileSync(new URL("../public/styles.css", import.meta.url), "utf8");
 const definition = pages.match(/function cardSubtitleText\(\.\.\.values\) \{[\s\S]*?\n  \}/)?.[0];
 assert.ok(definition, "shared subtitle formatter exists");

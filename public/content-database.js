@@ -8,6 +8,7 @@
   "use strict";
   const WORKSPACE_KEY = "ariadne-content-workspace-v1";
   const connections = new Map();
+  const stagedBlobs = new WeakMap();
   let contractPromise;
   const clone = value => value === undefined ? undefined : structuredClone(value);
   const local = () => {
@@ -39,29 +40,50 @@
   }
 
   async function request(payload, signal = undefined) {
-    if (payload?.action === "commit") payload = { ...payload, transaction_id: crypto.randomUUID().replaceAll("-", "") };
+    if (["commit", "draft_put"].includes(payload?.action)) payload = { ...payload, transaction_id: crypto.randomUUID().replaceAll("-", "") };
     const options = payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal } : { cache: "no-store", signal };
+    if (payload?.action === "draft_put" && payload.record?.contract_id === "ariadne-card-edit-draft-v1"
+        && new TextEncoder().encode(options.body).length < 60000) options.keepalive = true;
     let response, result;
     for (let attempt = 0; attempt < 2; attempt++) {
       try { response = await fetch("/api/workspace", options); result = await response.json(); break; }
       catch (error) {
         // A lost response may follow a successful save. Retry exactly the same
         // transaction ID; server receipts prevent a duplicate Human Save.
-        if (attempt || payload?.action !== "commit") throw storageError("WORKSPACE_STORAGE_UNAVAILABLE");
+        if (attempt || !["commit", "draft_put"].includes(payload?.action)) throw storageError("WORKSPACE_STORAGE_UNAVAILABLE");
       }
     }
     if (!response.ok) throw storageError(result.error || "WORKSPACE_STORAGE_UNAVAILABLE");
     return result;
   }
 
+  function workspaceContract() {
+    // Concurrent opens share one request. A temporary outage must not poison
+    // every subsequent open in this tab with a permanently rejected promise.
+    return contractPromise ||= request().then(contract => {
+      if (contract?.contract_id !== "ariadne-workspace-storage-v1" || !contract.databases) throw Error("WORKSPACE_CONTRACT_INVALID");
+      return contract;
+    }).catch(error => { contractPromise = undefined; throw error; });
+  }
+
   async function serialize(item, workspace = null, filename = null) {
       if (item instanceof Blob) {
-        const bytes = new Uint8Array(await item.arrayBuffer());
-        let binary = "";
-        for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-        const value = { $blob: "base64", data: btoa(binary), type: item.type,
-          ...(typeof item.name === "string" ? { name: item.name, lastModified: item.lastModified ?? 0 } : {}) };
-        return workspace ? request({ action: "stage_blob", workspace, database: "job-radar-local-first-v1", value, filename }) : value;
+        const encode = async () => {
+          const bytes = new Uint8Array(await item.arrayBuffer());
+          let binary = "";
+          for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+          const value = { $blob: "base64", data: btoa(binary), type: item.type,
+            ...(typeof item.name === "string" ? { name: item.name, lastModified: item.lastModified ?? 0 } : {}) };
+          return workspace ? request({ action: "stage_blob", workspace, database: "job-radar-local-first-v1", value, filename }) : value;
+        };
+        if (!workspace) return encode();
+        // Blob bytes are immutable. Reuse only the same object's staged file
+        // in the same workspace/name; every commit still verifies its hash.
+        let staged = stagedBlobs.get(item);
+        if (!staged) stagedBlobs.set(item, staged = new Map());
+        const key = JSON.stringify([workspace, item.name || filename || null]);
+        if (!staged.has(key)) staged.set(key, encode().catch(error => { staged.delete(key); throw error; }));
+        return clone(await staged.get(key));
       }
       if (Array.isArray(item)) return Promise.all(item.map(value => serialize(value, workspace)));
       if (item && typeof item === "object") return Object.fromEntries(await Promise.all(Object.entries(item).map(async ([key, value]) => [key, await serialize(value, workspace, item.filename || item.name || null)])));
@@ -91,6 +113,53 @@
     if (Array.isArray(item)) return item.map(metadata);
     if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([, value]) => !(value instanceof Blob) && value?.$blob !== "file").map(([key, value]) => [key, metadata(value)]));
     return item;
+  }
+
+  function queryWhere(name, { where = {}, job_context_id: jobId = null, metadata_only: metadataOnly = false } = {}) {
+    const fields = Contract.query_indexes?.[name] || {};
+    if (!where || Array.isArray(where) || typeof where !== "object" || typeof metadataOnly !== "boolean") throw Error("WORKSPACE_QUERY_INVALID");
+    where = { ...where };
+    if (jobId !== null) {
+      if (Object.hasOwn(where, "job_context_id") && where.job_context_id !== jobId) throw Error("WORKSPACE_QUERY_INVALID");
+      where.job_context_id = jobId;
+    }
+    if (Object.entries(where).some(([field, value]) => !Object.hasOwn(fields, field) || typeof value !== "string" || !value || value.length > 1024)) throw Error("WORKSPACE_QUERY_INVALID");
+    return where;
+  }
+
+  function queryValues(name, record) {
+    return Object.fromEntries(Object.entries(Contract.query_indexes?.[name] || {}).map(([field, path]) => {
+      const value = path.split(".").reduce((value, key) => value?.[key], record);
+      return [field, Array.isArray(value) ? value : typeof value === "string" || Number.isSafeInteger(value) ? [String(value)] : []];
+    }));
+  }
+
+  function validateKeys(keys) {
+    if (!Array.isArray(keys) || keys.length > 1000 || keys.some(key => typeof key !== "string" || !key || key.length > 1024)) throw Error("WORKSPACE_RECORD_ID_INVALID");
+  }
+
+  function scopeQuery(name, query) {
+    if (!query || typeof query !== "object" || Array.isArray(query)
+      || Object.keys(query).some(key => !["keys", "where", "latest", "metadata_only"].includes(key))
+      || Object.hasOwn(query, "keys") === Object.hasOwn(query, "where")
+      || query.latest !== undefined && typeof query.latest !== "boolean"
+      || query.metadata_only !== undefined && typeof query.metadata_only !== "boolean") throw Error("WORKSPACE_QUERY_INVALID");
+    const head = Contract.head_indexes?.[name];
+    const where = Object.hasOwn(query, "where") ? queryWhere(name, query) : {};
+    if (query.latest && (!head || Object.hasOwn(query, "keys") || Object.keys(where).some(key => key !== head.group))) throw Error("WORKSPACE_QUERY_INVALID");
+    if (!Object.hasOwn(query, "keys")) return { ...query, where };
+    validateKeys(query.keys);
+    return { ...query, keys: [...query.keys] };
+  }
+
+  function scopeQueries(schema, queries) {
+    if (!queries || typeof queries !== "object" || Array.isArray(queries)) throw Error("WORKSPACE_QUERY_INVALID");
+    const entries = Object.entries(queries);
+    if (!entries.length || entries.length > 16) throw Error("WORKSPACE_QUERY_INVALID");
+    return Object.fromEntries(entries.map(([name, query]) => {
+      if (!Object.hasOwn(schema, name)) throw Error("WORKSPACE_TRANSACTION_SCOPE_INVALID");
+      return [name, scopeQuery(name, query)];
+    }));
   }
 
   function locked(name, callback) {
@@ -180,7 +249,26 @@
     const names = Object.keys(schema);
     const objectStoreNames = Object.assign([...names], { contains: name => Object.hasOwn(schema, name) });
     const databaseConnection = {
-      name: database, objectStoreNames, storage: "MARKDOWN_FILES", close() { closed = true; },
+      name: database, workspace, objectStoreNames, storage: "MARKDOWN_FILES", close() { closed = true; },
+      async getDraft(key) {
+        if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
+        const result = await request({ action: "draft_get", workspace, database, key });
+        return { revision: result.revision, record: await hydrate(deserialize(result.record), workspace, database) };
+      },
+      async putDraft(key, record, expectedRevision) {
+        if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
+        return request({ action: "draft_put", workspace, database, key, record: await serialize(record, workspace), expected_revision: expectedRevision });
+      },
+      async readScope(queries) {
+        if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
+        queries = scopeQueries(schema, queries);
+        const read = await request({ action: "read_scope", workspace, database, queries });
+        if (!read.initialized) throw Error("WORKSPACE_NOT_INITIALIZED");
+        return Object.fromEntries(Object.entries(read.stores).map(([name, records]) => [name, records.map(record => {
+          const value = Content.unpack(name, schema[name], deserialize(record));
+          return queries[name].metadata_only ? metadata(value) : value;
+        })]));
+      },
       async getRecord(name, key) {
         if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
         if (!Object.hasOwn(schema, name)) throw Error("WORKSPACE_TRANSACTION_SCOPE_INVALID");
@@ -193,28 +281,23 @@
       async batchGet(name, keys) {
         if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
         if (!Object.hasOwn(schema, name)) throw Error("WORKSPACE_TRANSACTION_SCOPE_INVALID");
-        if (!Array.isArray(keys) || keys.length > 1000 || keys.some(key => typeof key !== "string" || !key || key.length > 1024)) throw Error("WORKSPACE_RECORD_ID_INVALID");
+        validateKeys(keys);
         if (!keys.length) return [];
         const read = await request({ action: "batch_get", workspace, database, store: name, keys });
         if (!read.initialized) throw Error("WORKSPACE_NOT_INITIALIZED");
         return read.records.map(value => value == null ? undefined : Content.unpack(name, schema[name], deserialize(value)));
       },
-      async getRecords(name, { job_context_id: jobId = null, metadata_only: metadataOnly = false } = {}) {
+      async getRecords(name, options = {}) {
         if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
         if (!Object.hasOwn(schema, name)) throw Error("WORKSPACE_TRANSACTION_SCOPE_INVALID");
-        if (typeof metadataOnly !== "boolean" || jobId !== null && (!['applications', 'job_journal_entries', 'job_journal_images'].includes(name)
-          || typeof jobId !== "string" || !jobId || jobId.length > 1024)) throw Error("WORKSPACE_QUERY_INVALID");
-        const read = await request({ action: "query", workspace, database, store: name, job_context_id: jobId, metadata_only: metadataOnly });
+        const where = queryWhere(name, options), metadataOnly = options.metadata_only ?? false;
+        const read = await request({ action: "query", workspace, database, store: name, where, metadata_only: metadataOnly });
         if (!read.initialized) throw Error("WORKSPACE_NOT_INITIALIZED");
         const records = read.records.map(value => Content.unpack(name, schema[name], deserialize(value)));
         return metadataOnly ? records.map(metadata) : records;
       },
       getAllMetadata(name) {
-        return new Promise((resolve, reject) => {
-          const tx = databaseConnection.transaction(name), read = tx.objectStore(name).getAllMetadata();
-          read.onsuccess = () => resolve(read.result); read.onerror = () => reject(read.error);
-          tx.onerror = tx.onabort = () => reject(tx.error || Error("WORKSPACE_READ_FAILED"));
-        });
+        return databaseConnection.getRecords(name, { metadata_only: true });
       },
       transaction(selected, mode = "readonly") {
         if (closed) throw Error("WORKSPACE_CONNECTION_CLOSED");
@@ -247,9 +330,10 @@
             function enqueue(operation, input) {
               if (!["pending", "running"].includes(state)) throw Error("WORKSPACE_TRANSACTION_INACTIVE");
               if (["add", "put", "delete", "clear"].includes(operation) && mode !== "readwrite") throw new DOMException("Read only", "ReadOnlyError");
+              const value = clone(input);
               const req = { result: undefined, error: null, onsuccess: null, onerror: null };
               pendingRequests.add(req);
-              queue.push({ name, operation, input: clone(input), req });
+              queue.push({ name, operation, input: value, req });
               return req;
             }
             return { keyPath: schema[name], get: key => enqueue("get", key), getAll: () => enqueue("getAll"), getAllMetadata: () => enqueue("getAllMetadata"),
@@ -300,9 +384,14 @@
               req.onsuccess?.({ target: req });
             }
             if (state === "aborted") return;
+            // Freeze the request set before the first asynchronous file stage.
+            // Accepting more writes now would silently drop them at commit.
+            state = "preparing";
             const outbound = [];
-            for (const write of writes) outbound.push(write.value ? { ...write, value: await serialize(write.value, workspace) } : write);
-            if (state === "aborted") return;
+            for (const write of writes) {
+              outbound.push(write.value ? { ...write, value: await serialize(write.value, workspace) } : write);
+              if (state === "aborted") return;
+            }
             if (writes.length) {
               state = "committing";
               await request({ action: "commit", workspace, database, expected: read.versions, writes: outbound });
@@ -320,8 +409,8 @@
     if (!local()) return globalThis.AriadneContentBrowserStorage.open(database, nativeOpen);
     const workspace = workspaceId(), key = `${workspace}:${database}`;
     if (!connections.has(key)) connections.set(key, (async () => {
-      const contract = await (contractPromise ||= request());
-      if (contract.contract_id !== "ariadne-workspace-storage-v1" || !contract.databases[database]) throw Error("WORKSPACE_CONTRACT_INVALID");
+      const contract = await workspaceContract();
+      if (!Object.hasOwn(contract.databases, database)) throw Error("WORKSPACE_CONTRACT_INVALID");
       const schema = contract.databases[database];
       await locked(`${WORKSPACE_KEY}:${workspace}:${database}`, () => migrate(workspace, database, schema, nativeOpen));
       return schema;
@@ -329,5 +418,5 @@
     return connection(workspace, database, await connections.get(key));
   }
 
-  return Object.freeze({ open, connection, serialize, deserialize, readRecords, metadata, errorCopy, WORKSPACE_KEY });
+  return Object.freeze({ open, connection, serialize, deserialize, readRecords, metadata, queryWhere, queryValues, scopeQuery, scopeQueries, validateKeys, errorCopy, WORKSPACE_KEY });
 }));

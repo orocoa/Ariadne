@@ -1,0 +1,12 @@
+.partition-navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--vi-space-16); margin-block-end: var(--vi-space-24); color: var(--vi-text-secondary); font-size: var(--vi-text-body); }
+.partition-navigation > details { min-width: 0; position: relative; }
+.partition-navigation summary { cursor: pointer; overflow-wrap: anywhere; }
+.partition-navigation > a { flex: none; }
+.partition-navigation a { color: inherit; text-underline-offset: var(--vi-space-4); }
+.partition-options { position: absolute; inset-block-start: 100%; inset-inline-start: 0; z-index: 10; display: grid; width: max-content; min-width: 100%; max-width: min(70vw, var(--vi-composer-max-width)); max-height: 50dvh; overflow-y: auto; margin-block-start: var(--vi-space-8); padding: var(--vi-space-8); border: 1px solid var(--vi-line); border-radius: var(--vi-radius-small); background: var(--vi-surface); box-shadow: var(--vi-shadow-dialog); }
+.partition-options a { display: block; padding: var(--vi-space-12); color: var(--vi-ink); overflow-wrap: anywhere; text-decoration: none; }
+.partition-options a:hover, .partition-options a:focus-visible { background: var(--vi-canvas); }
+.partition-options a[aria-current] { font-weight: 700; background: var(--vi-canvas); }
+.partition-reference { display: flex; align-items: center; justify-content: space-between; gap: var(--vi-space-12); margin-block-end: var(--vi-space-16); padding: var(--vi-space-12); border: 1px solid var(--vi-line); border-radius: var(--vi-radius-small); font-size: var(--vi-text-caption); }
+.partition-reference span { overflow-wrap: anywhere; min-width: 0; }
+.partition-reference button { flex: none; }

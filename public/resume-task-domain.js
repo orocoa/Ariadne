@@ -336,7 +336,10 @@
   async function restore(database, scope, { taskId = null, versionId = null } = {}) {
     requireContract(); validateScope(scope);
     if (!database.objectStoreNames.contains(Contract.stores.tasks.name) || !database.objectStoreNames.contains(Contract.stores.documents.name)) fail("RESUME_STORAGE_UPGRADE_REQUIRED");
-    const stored = await readStores(database, [Contract.stores.tasks.name, Contract.stores.documents.name]);
+    const scoped = database.readScope && database.getRecord;
+    const stored = scoped ? await database.readScope({
+      [Contract.stores.tasks.name]: taskId ? { keys: [taskId] } : { where: { conversation_id: scope.conversation_id } },
+    }) : await readStores(database, [Contract.stores.tasks.name, Contract.stores.documents.name]);
     const all = stored[Contract.stores.tasks.name];
     const match = taskId ? all.filter(task => task.task_id === taskId) : all.filter(task => same(task.scope, scope));
     if (!match.length) {
@@ -346,7 +349,10 @@
     if (match.length !== 1) fail("RESUME_TASK_AMBIGUOUS");
     const task = validateHead(match[0], scope), wanted = versionId || task.current_version_id;
     if (wanted === null) return { task, version: null };
-    const versions = stored[Contract.stores.documents.name].filter(version => version.version_id === wanted);
+    // Versions are immutable. The captured task identifies the exact document;
+    // unrelated historical PDFs need not be loaded to restore it.
+    const versions = scoped ? [await database.getRecord(Contract.stores.documents.name, wanted)].filter(Boolean)
+      : stored[Contract.stores.documents.name].filter(version => version.version_id === wanted);
     if (versions.length !== 1) fail("RESUME_DOCUMENT_UNAVAILABLE");
     const version = await validateDocument(versions[0], scope);
     if (version.task_id !== task.task_id || version.version > task.current_version || !versionId && version.version !== task.current_version) fail("RESUME_DOCUMENT_INVALID");

@@ -141,7 +141,7 @@ await Memory.write(db, "personal_memory_proposals", concurrent);
 const next = revision(1, "Updated responsibility evidence"); next.version = 2; next.revision_id = "revision-1-2";
 db.data.get("candidate_context_revisions").set(next.revision_id, next);
 await assert.rejects(Memory.decide(db, concurrent.proposal_id, "SAVE"), /evidence_changed/);
-assert(!(await Candidate.buildSnapshotFromDatabase(db)).provider_view.confirmed.some((entry) => entry.memory_kind === "CORRECTION"), "a memory grounded in changed evidence must become inactive until re-reviewed");
+assert((await Candidate.buildSnapshotFromDatabase(db)).provider_view.confirmed.some((entry) => entry.memory_kind === "CORRECTION"), "saved Human correction remains available alongside changed card evidence");
 assert.throws(() => Memory.createProposal({ ...correction, human_quote: "not actually said" }, { human_message: correction.text, origin: {}, evidence }), /quote_not_in_user_message/);
 assert.throws(() => Memory.createProposal({ ...correction, related_refs: ["invented-evidence"] }, { human_message: correction.text, origin: {}, evidence }), /evidence_invalid/);
 
@@ -184,7 +184,7 @@ assert(!(await Candidate.buildSnapshotFromDatabase(db)).provider_view.confirmed.
 assert.equal(db.data.get("candidate_context_revisions").size, 4, "memory changes never rewrite source cards");
 
 const large = await Candidate.buildSnapshot({ candidate_context_revisions: Array.from({ length: 90 }, (_, index) => revision(index + 20, "研究与产品设计。".repeat(800))) });
-const selected = Context.select(large, "产品设计的责任与成果");
+const selected = Context.select(large, "产品设计的责任与成果", 24000);
 assert(selected.context_coverage.omitted_records > 0);
 assert(selected.context_coverage.truncated_records > 0);
 assert(Context.bytes(selected.provider_view) < 26000);
@@ -212,7 +212,7 @@ const longDb = databaseFor({ candidate_context_revisions: [revision(111, "完整
 const beforeLongMemory = await Candidate.buildSnapshotFromDatabase(longDb);
 discussionOutput.proposals = [{ ...correction, related_refs: ["confirmed-candidate-1"] }];
 const longTurn = await Understanding.discuss(longDb, { ...options, human_message: correction.text });
-assert.equal(longTurn.turn.context_coverage.truncated_records, 1);
+assert.equal(longTurn.turn.context_coverage.truncated_records, 0, "a complete source now fits without the former 24KB cap");
 await Memory.decide(longDb, longTurn.proposals[0].proposal_id, "SAVE");
 assert((await Candidate.buildSnapshotFromDatabase(longDb)).provider_view.confirmed.some((entry) => entry.memory_kind === "CORRECTION"), "long source excerpts must still bind complete local evidence for Save");
 const longMemory = Memory.active(await Memory.getAll(longDb, "personal_memory_revisions"))[0];

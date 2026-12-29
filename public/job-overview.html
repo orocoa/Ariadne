@@ -5,14 +5,17 @@
     <link rel="icon" type="image/png" href="/icons/favicon-32.png?v=hands-1" sizes="32x32" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=hands-1" sizes="180x180" />
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="/i18n.js?v=understanding-consistency-20261014"></script>
+  <script src="/i18n.js?v=understanding-consistency-20261014&amp;composer-control=20261110&amp;native-drop=20261111&amp;plan=20261229"></script>
   <title>Ariadne · 了解职位概况</title>
-  <link rel="stylesheet" href="/styles.css?v=job-overview-v1&amp;vi=1&amp;composer=4&amp;consent-hint=1&amp;wave=1">
-  <link rel="stylesheet" href="/personal-understanding.css?v=job-overview-v1&amp;vi=1">
+  <link rel="stylesheet" href="/styles.css?v=job-overview-v1&amp;vi=1&amp;composer=4&amp;consent-hint=1&amp;wave=1&amp;conversation-polish=20261110&amp;layout=20261111&amp;conversation=20261111">
+  <link rel="stylesheet" href="/personal-understanding.css?v=job-overview-v1&amp;vi=1&amp;conversation=20261111">
   <link rel="stylesheet" href="/vi/layout.css?v=1">
   <link rel="stylesheet" href="/job-overview.css?v=1">
   <link rel="stylesheet" href="/understanding-chat.css?v=4&amp;composer=4">
   <link rel="stylesheet" href="/wave-physics-loader.css?v=2">
+    <link rel="stylesheet" href="/conversation-activity.css?v=status-smooth-20261110" data-conversation-activity>
+    <link rel="stylesheet" href="/conversation-feedback.css?v=status-smooth-20261110" data-turn-feedback>
+  <link rel="stylesheet" href="/partition-navigation.css?v=1">
 </head>
 <body class="v1-body" data-v1-page="job-overview">
 <main class="v1-page-shell vi-container personal-understanding-shell">
@@ -32,7 +35,7 @@
       <div id="job-overview-unknowns"></div>
       <details class="personal-history"><summary>查看本次范围内的全部职位描述</summary><div id="job-overview-directory"></div></details>
     </section>
-    <section class="vi-span-6 personal-dialogue v1-conversation-pane" aria-label="了解职位概况对话" data-entry-confirmation="visit">
+    <section class="vi-span-6 personal-dialogue v1-conversation-pane" aria-label="了解职位概况对话" data-entry-confirmation="workspace">
       <span id="job-overview-runtime" class="personal-meta hidden"></span>
       <p class="personal-meta">可以对比多个职位描述、讨论岗位类型与要求差异。对话会结合当前个人资料与已保存补充，帮助比较适合的方向；不会自动修改个人资料或职位。</p>
       <div id="job-overview-intro" class="understanding-intro" hidden>
@@ -48,7 +51,7 @@
       <div id="job-overview-processing" class="v1-conversation-status hidden" aria-live="polite"></div>
       <form id="job-overview-form" class="v1-conversation-form">
         <label class="sr-only" for="job-overview-message">讨论全部职位描述</label>
-        <div class="v1-composer-field"><textarea id="job-overview-message" maxlength="6000" placeholder="聊聊这些职位…"></textarea></div>
+        <div class="v1-composer-field"><textarea id="job-overview-message" placeholder="聊聊这些职位…"></textarea></div>
         <button type="submit" aria-label="发送"></button>
       </form>
       <label class="personal-consent"><input id="job-overview-consent" type="checkbox"><span id="job-overview-consent-copy"></span></label>
@@ -57,28 +60,34 @@
     </section>
   </div>
 </main>
-    <script src="/conversation-output.js?v=6"></script>
-    <link rel="stylesheet" href="/content-find.css?v=continuity-search-1">
-    <script src="/content-find.js?v=continuity-search-1"></script>
-    <script src="/product-config.js"></script>
-    <script src="/product-shell.js"></script>
-    <script src="/product-transport.js"></script>
-<script src="/model-settings-catalog-data.js"></script><script src="/model-settings.js"></script><script src="/runtime-selection-state.js?v=resume-task-1"></script>
-    <script src="/runtime-capabilities.js"></script><script src="/runtime-capability-gate.js"></script>
-<script src="/workspace-storage-contract.js"></script>
-    <script src="/content-document.js?v=1"></script>
-    <script src="/content-browser-storage.js?v=1"></script>
-    <script src="/content-database.js?v=2"></script>
-    <script src="/truth-persistence-domain.js?storage=1&amp;resume-stage=1"></script><script src="/job-intelligence-contract-manifest.js"></script><script src="/job-context-domain.js?storage=1"></script>
-<script src="/personal-memory-domain.js?storage=1"></script><script src="/personal-understanding-contract.js"></script><script src="/job-candidate-context-domain.js?storage=1&amp;v=understanding-consistency-20261014"></script>
-<script src="/personal-context-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script><script src="/job-overview-contract.js"></script><script src="/job-overview-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-<script src="/wave-physics-loader.js?v=1"></script><script src="/processing-indicator-domain.js?v=wave-1"></script><script src="/conversation-ui-domain.js?v=chat-history-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-<script src="/v1-demo-domain.js?storage=2&amp;resume-stage=1"></script><script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1"></script><script src="/job-overview.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-  <script src="/conversation-model-selector.js?v=model-effort-2"></script>
-    <script src="/conversation-attachments.js?v=resume-task-1"></script>
-    <script src="/resume-task-contract.js"></script>
-    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/resume-task-support.js?v=1&amp;continuity=1"></script>
-    <script src="/conversation-turn-transport.js?v=resume-task-1"></script>
+    <script src="/conversation-output.js?v=rareui-20261018&amp;composer-control=20261110"></script>
+    <script src="/product-config.js?composer-control=20261110"></script>
+    <script src="/product-shell.js?composer-control=20261110"></script>
+    <script src="/product-transport.js?composer-control=20261110"></script>
+<script src="/model-settings-catalog-data.js?composer-control=20261110"></script><script src="/model-settings.js?composer-control=20261110"></script><script src="/runtime-selection-state.js?v=consent-once-20261110&amp;composer-control=20261110"></script>
+    <script src="/runtime-capabilities.js?composer-control=20261110"></script><script src="/runtime-capability-gate.js?composer-control=20261110&amp;card-actions=20261111"></script>
+<script src="/workspace-storage-contract.js?composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/content-document.js?v=1&amp;composer-control=20261110"></script>
+    <script src="/content-browser-storage.js?v=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/content-database.js?v=2&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/current-records-repository.js?v=card-state-1"></script>
+    <script src="/candidate-state-domain.js?v=card-state-1"></script>
+    <script src="/truth-persistence-domain.js?storage=1&amp;resume-stage=1&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script><script src="/job-intelligence-contract-manifest.js?composer-control=20261110&amp;plan=20261229"></script><script src="/job-context-domain.js?storage=1&amp;composer-control=20261110&amp;review=20261229"></script>
+<script src="/personal-memory-domain.js?storage=1&amp;composer-control=20261110&amp;review=20261229"></script><script src="/personal-understanding-contract.js?composer-control=20261110"></script><script src="/job-candidate-context-domain.js?storage=1&amp;v=understanding-consistency-20261014&amp;composer-control=20261110&amp;review=20261229"></script>
+<script src="/personal-context-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110&amp;files=20261111"></script><script src="/job-overview-contract.js?composer-control=20261110"></script><script src="/job-overview-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1&amp;composer-control=20261110"></script>
+<script src="/wave-physics-loader.js?v=1&amp;composer-control=20261110"></script><script src="/processing-indicator-domain.js?v=wave-1&amp;composer-control=20261110"></script><script src="/conversation-activity.js?v=status-smooth-20261110&amp;composer-control=20261110"></script>
+    <script src="/composer-draft-store.js?v=steer-20261110&amp;composer-control=20261110"></script>
+    <script src="/conversation-control.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;conversation=20261111&amp;review=20261229"></script>
+    <script src="/conversation-ui-domain.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;layout=20261111&amp;card-actions=20261111&amp;review=20261229"></script>
+<script src="/v1-demo-domain.js?storage=2&amp;resume-stage=1&amp;composer-control=20261110&amp;plan=20261229"></script><script src="/page-navigation.js?v=refactor-20261110&amp;conversation=20261111"></script>
+    <script src="/page-services.js?v=architecture-1&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1&amp;composer-control=20261110&amp;refactor=20261110&amp;conversation=20261111&amp;native-drop=20261111&amp;files=20261111&amp;card-actions=20261111&amp;review=20261229"></script><script src="/job-overview.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1&amp;composer-control=20261110&amp;card-actions=20261111"></script>
+  <script src="/conversation-model-selector.js?v=model-effort-2&amp;composer-control=20261110"></script>
+    <script src="/conversation-attachments.js?v=steer-20261110&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/resume-task-contract.js?composer-control=20261110"></script>
+    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/resume-task-support.js?v=1&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/conversation-turn-transport.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;card-actions=20261111&amp;review=20261229"></script>
+<script src="/partition-navigation.js?v=card-files-2&amp;review=20261229"></script>
 </body>
 </html>

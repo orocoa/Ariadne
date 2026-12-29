@@ -18,10 +18,13 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.codex_runtime import command, isolated_environment, parse_events, prepare_input, call_codex
+from src.codex_runtime import parse_events, prepare_input, call_codex, DISABLED_FEATURES
+from src.codex_app_server import overrides
+from src.codex_account import environment
 from src.runtime_binding import CODEX_MODEL, CODEX_CREDENTIAL, CODEX_PROTOCOL, valid_binding
 from src.local_connector import Pairing, connector_handler
 import app
+from src import model_http
 
 clock = [0]
 pairing = Pairing('https://web.example.test', 'test-code', clock=lambda: clock[0])
@@ -61,7 +64,7 @@ try:
         assert request_http('POST','/api/personal-understanding-turn',{'runtime_snapshot':{'mode':'model','provider':provider}},token=token)[0]==400
     for malformed in [[], None, {'runtime_snapshot': None}, {'runtime_snapshot': 'codex'}]:
         assert request_http('POST','/api/personal-understanding-turn',malformed,token=token)[0]==400
-    with patch.object(app,'execute_personal_understanding',return_value={'persistence':'not_written','provider':'codex'}) as execute:
+    with patch.object(model_http,'execute_personal_understanding',return_value={'persistence':'not_written','provider':'codex'}) as execute:
         status,body,_=request_http('POST','/api/personal-understanding-turn',{'runtime_snapshot':{'mode':'model','provider':'codex'}},token=token)
         assert status==200 and body['persistence']=='not_written' and execute.call_count==1
     # The Skill path reads original images/PDFs without Apple OCR or persisted data.
@@ -101,14 +104,14 @@ p=Pairing(origin,'abc',clock=lambda:clock[0]);token=p.pair('abc');clock[0]+=2880
 with tempfile.TemporaryDirectory() as d:
     payload={'model':CODEX_MODEL,'reasoning_effort':'medium','messages':[{'role':'user','content':[{'type':'text','text':'page 1'},{'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(b'image1').decode()}},{'type':'text','text':'page 2'},{'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+base64.b64encode(b'image2').decode()}}]}]}
     prompt,images,schema,name=prepare_input(payload,Path(d));assert [p.read_bytes() for p in images]==[b'image1',b'image2'];assert prompt.index('page 1')<prompt.index('page 2')
-    args=command(d,images);assert args.count('--image')==2 and '--ignore-user-config' in args and '--ephemeral' in args and 'read-only' in args
-    assert 'features.shell_tool=false' in args and 'tools.view_image=false' in args and 'features.plugins=false' in args
+    policy=overrides(Path(d),'medium',False,DISABLED_FEATURES)
+    assert policy['features.shell_tool'] is False and policy['tools.view_image'] is False and policy['features.plugins'] is False
     payload['messages'][0]['content'][1]['image_url']['url']='https://evil.test/image'
     try:prepare_input(payload,Path(d))
     except ValueError:pass
     else:raise AssertionError('remote image URL accepted')
 with patch.dict(os.environ,{'CODEX_APP_TOOLS_PIPE_PATH':'private','CODEX_PERMISSION_PROFILE':'private','OPENAI_API_KEY':'private'}):
-    clean=isolated_environment();assert not any(k in clean for k in ['CODEX_APP_TOOLS_PIPE_PATH','CODEX_PERMISSION_PROFILE','OPENAI_API_KEY'])
+    clean=environment();assert not any(k in clean for k in ['CODEX_APP_TOOLS_PIPE_PATH','CODEX_PERMISSION_PROFILE','OPENAI_API_KEY'])
 events=[{'type':'thread.started','thread_id':'synthetic'},{'type':'item.completed','item':{'type':'agent_message','text':'{"message":"ok"}'}},{'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':3}}]
 def raw(events):return '\n'.join(json.dumps(e) for e in events)
 r=parse_events(raw(events),'deliver_test');assert r['model']==CODEX_MODEL and r['choices'][0]['message']['tool_calls'][0]['function']['name']=='deliver_test'
@@ -116,7 +119,7 @@ for bad in [events[:-1],events+[{'type':'turn.failed'}],events+[{'type':'item.co
     try:parse_events(raw(bad),None)
     except ValueError:pass
     else:raise AssertionError('unsafe or incomplete event stream accepted')
-with patch.dict(os.environ,{'ARIADNE_CODEX_ENABLED':'0'}),patch('src.codex_runtime.subprocess.Popen') as process:
+with patch.dict(os.environ,{'ARIADNE_CODEX_ENABLED':'0'}),patch('src.codex_app_server.subprocess.Popen') as process:
     try:call_codex(CODEX_CREDENTIAL,{'model':CODEX_MODEL})
     except ValueError:pass
     else:raise AssertionError('disabled runtime executed')
@@ -124,7 +127,7 @@ with patch.dict(os.environ,{'ARIADNE_CODEX_ENABLED':'0'}),patch('src.codex_runti
 print(json.dumps({'pairing_origin_host_expiry_revoke':'pass','route_and_provider_allowlist':'pass','ordered_image_delivery':'pass','isolated_cli_and_incomplete_output':'pass','live_provider_calls':0}))
 
 # Actual child-process failures and timeout cleanup, with no provider involved.
-with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{'ARIADNE_CODEX_ENABLED':'1'}):
+with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{'ARIADNE_CODEX_ENABLED':'1'}), patch('src.codex_models.assert_available'):
     script=Path(directory)/'fake.py';payload={'model':CODEX_MODEL,'reasoning_effort':'medium','messages':[{'role':'user','content':'synthetic'}]}
     real_popen = subprocess.Popen
     def fake_child(_args, **kwargs): return real_popen([sys.executable, str(script)], **kwargs)
@@ -135,6 +138,11 @@ with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{'ARIADNE
         else:raise AssertionError('timeout accepted')
     script.write_text('raise SystemExit(1)\n')
     with patch('src.codex_app_server.subprocess.Popen',side_effect=fake_child):
+        try:call_codex(CODEX_CREDENTIAL,payload,timeout=2)
+        except ValueError as error:assert str(error)=='CODEX_STREAM_INCOMPLETE'
+        else:raise AssertionError('failed child accepted')
+    # Retiring process groups must not mask the original transport failure.
+    with patch('src.codex_app_server.subprocess.Popen',side_effect=fake_child), patch('src.codex_app_server.os.killpg',side_effect=PermissionError('synthetic retired group')):
         try:call_codex(CODEX_CREDENTIAL,payload,timeout=2)
         except ValueError as error:assert str(error)=='CODEX_STREAM_INCOMPLETE'
         else:raise AssertionError('failed child accepted')

@@ -22,7 +22,7 @@ GET_PATHS = frozenset({
 POST_PATHS = frozenset({
     "/api/model-updates/verify",
     "/api/candidate-model-structure", "/api/job-model-structure",
-    "/api/candidate-conversation-turn", "/api/candidate-conversation-turn/cancel",
+    "/api/candidate-conversation-turn", "/api/candidate-conversation-turn/cancel", "/api/conversation-control",
     "/api/job-conversation-turn", "/api/personal-understanding-turn", "/api/job-overview-turn",
     "/api/local-source-read", "/api/local-ocr-capability",
     "/api/local-candidate-extract", "/api/local-candidate-image-ocr", "/api/local-candidate-structure",

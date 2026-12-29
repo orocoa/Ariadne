@@ -58,6 +58,8 @@ for (const events of [[preview], [preview, { ...result, seq: 3 }], [result], [pr
 const finishes = [];
 globalThis.AriadneConversationAttachments = { prepare: async request => request, dispatch() {}, stage() {}, finish(_request, ok) { finishes.push(ok); } };
 globalThis.AriadneTransport = { fetch: async () => response([preview, { ...result, status: 422, result: { error: "VALIDATION_FAILED" } }])[0] };
-await assert.rejects(T.execute({ request: { request_id: "synthetic" }, domain: "JOB", endpoint: "/api/job-conversation-turn" }), /VALIDATION_FAILED/);
+const request = { request_id: "synthetic" };
+await assert.rejects(T.execute({ request, domain: "JOB", endpoint: "/api/job-conversation-turn" }), /VALIDATION_FAILED/);
+T.settle(request, false);
 assert.deepEqual(finishes, [false]);
 console.log("conversation_stream_regression=PASS: early UTF-8 preview, strict terminal/sequence, no reasoning, failure lifecycle");

@@ -536,7 +536,7 @@ def validate_candidate_action(raw_action: Any, request: CandidateConversationReq
         item_by_id[request.draft["item_id"]] = request.draft["item"]
     patches = [_validate_patch(patch, item_by_id) for patch in action["patches"]]
     targets = {patch["target_item_id"] for patch in patches}
-    if action_type in {"NO_CHANGE", "ASK_CLARIFICATION", "EXPLAIN"} and patches:
+    if action_type in {"NO_CHANGE", "ASK_CLARIFICATION", "EXPLAIN", "PROPOSE_REMOVE_ITEM"} and patches:
         raise CandidateConversationRuntimeError("ACTION_CARDINALITY_INVALID", "contract_validation", True)
     if action_type == "PATCH_ITEM" and (len(targets) != 1 or not patches):
         raise CandidateConversationRuntimeError("ACTION_CARDINALITY_INVALID", "contract_validation", True)
@@ -552,6 +552,11 @@ def validate_candidate_action(raw_action: Any, request: CandidateConversationReq
         raise CandidateConversationRuntimeError("ACTION_MESSAGE_SHAPE_INVALID", "contract_validation", True)
 
     focus = request.observation["focus"]
+    if action_type == "PROPOSE_REMOVE_ITEM":
+        if focus["type"] != "ITEM" or focus.get("item_id") not in item_by_id:
+            raise CandidateConversationRuntimeError("FOCUS_VIOLATION", "focus", True)
+        if not action.get("intent_evidence"):
+            raise CandidateConversationRuntimeError("REMOVAL_INTENT_REQUIRED", "intent", True)
     if focus["type"] == "ITEM_DRAFT" and any(target != focus["item_id"] for target in targets):
         raise CandidateConversationRuntimeError("FOCUS_VIOLATION", "focus", True)
     if focus["type"] == "ITEM" and any(target != focus["item_id"] for target in targets):
@@ -924,6 +929,16 @@ def resolve_semantic_candidate_action_with_verifications(raw_action: Any, reques
             item = item_by_id.get(focus.get("item_id"))
             return _canonical_clarification(request, _field_clarification(item) if item else "请用卡片的标题说明要调整的范围。"), []
         return _canonical_clarification(request, semantic["clarification"]), []
+    if action_type == "PROPOSE_REMOVE_ITEM":
+        if focus["type"] != "ITEM":
+            return _canonical_clarification(request, "请先打开要删除的卡片，再确认删除。"), []
+        return validate_candidate_action({
+            "contract_id": ACTION_SCHEMA_VERSION, "action": action_type,
+            "message": f"请确认删除《{item_by_id[focus['item_id']]['title']}》。原始材料与历史记录会保留。",
+            "observed_working_model": {key: request.observation[key] for key in OBSERVED_KEYS},
+            "patches": [], "clarification": None,
+            **({"intent_evidence": semantic["intent_evidence"]} if "intent_evidence" in semantic else {}),
+        }, request), []
     if action_type == "PATCH_MULTIPLE_ITEMS" and not _validated_multi_intent(semantic.get("intent_evidence"), request):
         raise _failure("IMPLICIT_MULTI_VIOLATION", "intent", "SEMANTIC_GUARD", "semantic_action.cardinality", action_type)
 
@@ -1029,7 +1044,8 @@ For unsupported operations explain the actual capability limit and that nothing 
 The final USER message is the current turn intent and overrides history. History only supplies context; it never proves that the current request was already applied.
 For every mutation request, return PATCH_ITEM or PATCH_MULTIPLE_ITEMS even when the desired value may already be present. The system alone determines NO_CHANGE from current state after semantic resolution.
 For an ITEM request of the form “把 X 改成 Y” or an equivalent explicit replacement, if one visible field or fact contains X, select that existing value, use intent SET, and return the complete desired value with X replaced by Y. REPLACE is not a valid intent. Another field already containing Y does not create ambiguity. Do not ask whether to add Y and do not ask for confirmation: the reviewable Working state plus Human Save is the confirmation boundary.
-Never create, remove, merge, or delete items. Never invent references. Explain-only requests return EXPLAIN.
+When the Human explicitly asks to delete/remove the whole active card (for example, it is not their project), return PROPOSE_REMOVE_ITEM with intent_evidence quoting the current Human instruction. This only opens the existing Human confirmation; it does not delete or save anything. Only ITEM focus supports this action. Distinguish whole-card removal from clearing a field, removing a phrase, negated instructions, or asking how deletion works; those remain PATCH_ITEM or EXPLAIN. Never propose removal based on source material or assistant history alone. Never output patches or card IDs for a removal proposal; the system binds it to the active card.
+Never create, merge, directly delete items or delete source files. Never invent references. Explain-only requests return EXPLAIN.
 Never place item IDs, fact IDs, uncertainty IDs, Working IDs, fingerprints, source/session/turn/action IDs, or other internal identities in Human-facing message or clarification copy.
 Turn-local card_ref values are control-plane aliases only. Never print values such as card-1 in Human-facing message or clarification; name the Candidate Material by its visible title instead.
 System-owned fields and canonical typed mutations are bound and validated locally."""
@@ -1143,7 +1159,8 @@ def _provider_candidate_context(request: CandidateConversationRequest) -> dict[s
         "editable_scope": "current source Working cards only; ITEM_DRAFT cannot escape its focused card",
         "mutation_result": "reviewable Working, never automatically saved to confirmed personal information",
         "can_edit": "the supplied editable_fields; multiple current cards with user-authorized scope and exclusions",
-        "cannot_edit": "create/delete/merge cards, add fact rows, source documents, identities, system item types, or another source/domain",
+        "can_request": "PROPOSE_REMOVE_ITEM for explicit removal of the focused ITEM; opens Human confirmation only, preserving original sources and history",
+        "cannot_edit": "create/merge cards, directly delete cards or source documents, add fact rows, identities, system item types, or another source/domain",
         "history_policy": "history is context, not proof of application; read current values and latest user intent",
     }}
 
@@ -1326,6 +1343,8 @@ def execute_candidate_conversation_request(
         raise CandidateConversationRuntimeError(error.code, error.failure_layer) from error
     provider_payload = augment_payload(build_candidate_conversation_payload(request), payload, CandidateConversationRuntimeError)
     http_status, provider_response = provider_call(credential, apply_execution_settings(provider_payload, request.runtime_snapshot))
+    from src.conversation_control import effective_request
+    request = effective_request(request)
     action, _resolution_verifications, usage = _normalize_candidate_conversation_response_with_verifications(provider_response, request, http_status)
     print(
         "candidate_conversation_acceptance submit_event=fired domain=candidate "

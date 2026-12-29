@@ -4,7 +4,7 @@ Ariadne 通过 Codex Skill 发行。Skill 使用本机 Codex，并将资料保�
 
 ## 首次安装
 
-1. 从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)取得 `Ariadne-Skill.zip` 和同名的 `.sha256` 文件。
+1. 从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/latest)取得 `Ariadne-Skill.zip` 和同名的 `.sha256` 文件。
 2. 在 Codex 中要求安装完整 ZIP，并核对发布的 SHA-256。升级时备份已有 Skill，保留资料目录与工作区绑定。
 3. 安装完成后，在 Codex 中发送 `$ariadne 打开 Ariadne`。独立窗口直接进入工作空间，不需要模型选择首页。
 4. 在窗口添加个人资料或职位材料，再围绕材料提问；发送需确认，结果由用户审阅保存。关闭最后窗口或 ⌘Q 停止本次服务，已保存资料保留。
@@ -12,6 +12,10 @@ Ariadne 通过 Codex Skill 发行。Skill 使用本机 Codex，并将资料保�
 独立窗口要求 macOS 14+、Python 3.9+ 和 Apple 命令行开发工具；Codex 分析还需兼容 CLI、本人登录和 Poppler。缺依赖时明确提示，不切换到 API 或生成本地替代回答。当前仅 Codex adapter 已验收，其他 Agent 与操作系统不自动视为支持。
 
 2026-09-24 流式升级：首次使用或旧版升级，在安装的 Skill 目录运行 `python3 scripts/ariadne.py login`，由本人完成官方登录。Ariadne 使用独立 `~/Library/Application Support/Ariadne Codex` 目录（其他 POSIX 为 `~/.local/share/Ariadne Codex`），不再继承日常 Codex 的认证/配置/AGENTS.md；不要手动复制认证文件。日常 Codex 和个人资料不受影响。`doctor` 只检查依赖与登录，不代表模型质量认证。
+
+## 2026-12-29 完整 Skill 更新与升级
+
+[本次完整包](https://github.com/orocoa/Ariadne/releases/tag/skill-20261229-evidence)支持逐项预览修改、恢复未保存的草稿、双向定位职位要求与个人证据，以及按职位保存行动清单。升级时保留已有资料目录和工作区绑定，重新打开窗口即可加载新版本。
 
 ## 2026-10-14 完整 Skill 更新与升级
 
@@ -99,7 +103,7 @@ Skill 有网页界面，不是仅输出分析文字。网页仍负责来源归�
 
 ## 安装与调用
 
-从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)下载 ZIP 和校验文件，让 Codex 核验、备份旧 Skill 后安装。安装好后输入 `$ariadne 打开 Ariadne`。
+从[完整 GitHub Release](https://github.com/orocoa/Ariadne/releases/latest)下载 ZIP 和校验文件，让 Codex 核验、备份旧 Skill 后安装。安装好后输入 `$ariadne 打开 Ariadne`。
 
 发布构建产生 `Ariadne-Skill.zip` 和 SHA-256 文件。解压得到完整 `ariadne/`，内有 `SKILL.md`、`agents/openai.yaml`、启动脚本、含完整页面的 `runtime/`、逐文件 hash 和许可证。将整个文件夹交给 Codex，请它安装为 Ariadne Skill；已有同名技能时保留原件并先核对，不覆盖未知安装。不要只复制 `SKILL.md` 或脚本。
 

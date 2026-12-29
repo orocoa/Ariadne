@@ -122,7 +122,7 @@
     const check = Boolean(checkProvider);
     if (check) provider = checkProvider;
     if (url.pathname === "/api/runtime-check") provider = "deepseek";
-    if (!provider && ["/api/candidate-conversation-turn/cancel", "/api/candidate-model-operation-state/delete"].includes(url.pathname)) {
+    if (!provider && ["/api/candidate-conversation-turn/cancel", "/api/conversation-control", "/api/candidate-model-operation-state/delete"].includes(url.pathname)) {
       try { provider = root.AriadneProduct?.runtime(JSON.parse(root.localStorage.getItem("job-radar-selected-runtime") || "null"))?.provider; }
       catch (_) { /* The server rejects an unavailable runtime. */ }
     }
@@ -132,7 +132,7 @@
       if (localOrigin() && (apiProviders.includes(provider) || check)) throw new Error("SKILL_AGENT_ONLY");
       // API credentials go only to this Web product’s same-origin service.
       const ownKeyRoute = (apiProviders.includes(provider) && (operations[url.pathname] || url.pathname === "/api/local-source-read"))
-        || ["/api/runtime-check", "/api/candidate-conversation-turn/cancel", "/api/candidate-model-operation-state/delete"].includes(url.pathname);
+        || ["/api/runtime-check", "/api/candidate-conversation-turn/cancel", "/api/conversation-control", "/api/candidate-model-operation-state/delete"].includes(url.pathname);
       if (ownKeyRoute || check) {
         const headers = new Headers(options.headers || {});
         let key;

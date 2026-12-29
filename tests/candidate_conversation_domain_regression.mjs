@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import fs from "node:fs";
@@ -71,6 +72,15 @@ function expect(code, callback) {
 Conversation.validateAction(action(candidateObservation, "NO_CHANGE", [], "No change is needed."), { observation: candidateObservation, working_model: working, human_message: "保持不变" });
 Conversation.validateAction(action(candidateObservation, "ASK_CLARIFICATION", [], "", "你指的是哪张卡片？"), { observation: candidateObservation, working_model: working, human_message: "改一下" });
 Conversation.validateAction(action(candidateObservation, "EXPLAIN", [], "Synthetic explanation."), { observation: candidateObservation, working_model: working, human_message: "解释一下" });
+
+const removalMessage = "这不是我的项目，删掉吧。";
+const removalProposal = { ...action(itemObservation, "PROPOSE_REMOVE_ITEM", [], "请确认删除，原件保留。"), intent_evidence: { current_quote: removalMessage, history_ref: null, history_quote: null } };
+const removalApplication = await Conversation.applyAction({ action: removalProposal, observation: itemObservation, session, current_working_model: working, human_message: removalMessage });
+assert.equal(removalApplication.mutation, "NONE", "a proposal never removes or rewrites data before confirmation");
+assert.deepEqual(removalApplication.working_model, working);
+expect("REMOVAL_INTENT_REQUIRED", () => Conversation.validateAction(action(itemObservation, "PROPOSE_REMOVE_ITEM"), { observation: itemObservation, working_model: working, human_message: removalMessage }));
+expect("IMPLICIT_MULTI_VIOLATION", () => Conversation.validateAction(removalProposal, { observation: itemObservation, working_model: working, human_message: "不要删除这张卡片。" }));
+expect("FOCUS_VIOLATION", () => Conversation.validateAction({ ...removalProposal, observed_working_model: observed(candidateObservation) }, { observation: candidateObservation, working_model: working, human_message: removalMessage }));
 
 const titlePatch = patch("item-edu-001", { operation: "SET_ITEM_FIELD", field: "title", value: "Royal College of Art" }, ["ground-001"]);
 const applied = await Conversation.applyAction({
@@ -186,7 +196,7 @@ assert.notEqual(byFact("synthetic-legacy").canonical_display_label, "补充信�
 assert.equal(Conversation.canonicalDisplayLabel("ROLE"), "角色");
 assert.equal(Conversation.canonicalDisplayLabel("ROLE"), byFact("synthetic-role").canonical_display_label);
 
-const source = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const source = readPageSource();
 assert.match(source, /AriadneConversationTurnTransport[\s\S]*endpoint: "\/api\/candidate-conversation-turn"/); // Workspace List and Detail share the real conversation route through the shared turn transport.
 assert.doesNotMatch(source, /applyCandidateWorkspaceCorrection/);
 assert.equal(typeof Conversation.validateSemanticAction, "undefined"); // Provider semantics are server-owned; browser keeps canonical validation.

@@ -116,9 +116,11 @@
       const draft = globalThis.AriadneConversationUI?.takeDraft(input);
       if (!draft) input.value = "";
       try {
-        const outcome = await activeAdapter.submit(Object.freeze({ content, target, binding }));
-        draft?.finish(outcome !== true && outcome?.status !== "SUCCEEDED");
-      } catch (error) { draft?.finish(true); throw error; }
+        await activeAdapter.submit(Object.freeze({ content, target, binding }));
+      } catch (error) {
+        globalThis.AriadneConversationUI?.setExecutionState({ form, active: false, success: false, error });
+        throw error;
+      }
     });
     return binding;
   }
@@ -156,7 +158,8 @@
   }
 
   function showWorkspace(workspace, { source_name: sourceName, processing = false, model_workspace_ui: modelWorkspaceUi, embedded = false }) {
-    const previousFocus = workspace.layer.classList.contains("hidden") ? workspace.document.activeElement : null;
+    const opening = workspace.layer.classList.contains("hidden");
+    const previousFocus = opening ? workspace.document.activeElement : null;
     workspace.source.textContent = sourceName;
     modelWorkspaceUi.setProcessingState({ processing: workspace.processing, content: workspace.content, save: workspace.save, active: processing });
     workspace.save.disabled = true;
@@ -165,7 +168,15 @@
     workspace.layer.classList.remove("hidden");
     setWorkspaceView(workspace.document, "workspace", embedded);
     workspace.document.body.classList.add("v1-workspace-open");
-    workspace.document.defaultView.requestAnimationFrame(() => workspace.layer.focus());
+    if (opening) {
+      if (embedded) {
+        const page = workspace.document.querySelector(".v1-import-shell");
+        if (page) { page.scrollTop = 0; page.scrollLeft = 0; }
+      }
+      workspace.document.defaultView.requestAnimationFrame(() => {
+        if (!workspace.layer.classList.contains("hidden")) workspace.layer.focus({ preventScroll: true });
+      });
+    }
     return previousFocus;
   }
 
@@ -198,7 +209,8 @@
     shell.conversationPane.classList.toggle("hidden", !conversationAllowed);
     shell.conversationPane.setAttribute("aria-hidden", String(!conversationAllowed));
     shell.conversationPane.querySelectorAll("input, textarea, button").forEach((control) => { control.disabled = !conversationAllowed; });
-    shell.edit.classList.toggle("hidden", conversationAllowed);
+    // Direct, reviewable edits remain available independently of the model.
+    shell.edit.classList.remove("hidden");
     shell.runtime.textContent = runtimeLabel;
   }
 
@@ -221,6 +233,7 @@
         if (active) {
           panel.classList.remove("hidden");
           windowObject.requestAnimationFrame(() => {
+            if (current !== name) return;
             panel.classList.add("is-active");
             if (focusFirst) {
               panel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -257,17 +270,24 @@
     const binding = bindDetailEditShell({ trigger, form, preview });
     const panels = createDetailPanelController({ trigger, stages: { edit: binding.shell }, window: windowObject });
     const open = ({ focusFirst = true, resetPreview = true } = {}) => {
-      populate?.();
+      if (resetPreview) populate?.();
       if (resetPreview) binding.previewPanel.classList.add("hidden");
       panels.show("edit", { focusFirst });
       onStateChange?.("edit");
     };
     const close = () => { panels.show("closed"); onStateChange?.("closed"); };
-    const toggle = () => panels.current() === "closed" ? open() : close();
+    const toggle = () => {
+      if (panels.current() !== "closed") close();
+      else if (!binding.previewPanel.classList.contains("hidden")) backToEdit();
+      else open();
+    };
     const showPreview = () => {
-      close();
+      panels.show("closed");
+      binding.shell.classList.add("hidden");
+      onStateChange?.("preview");
       binding.previewPanel.classList.remove("hidden");
-      binding.previewPanel.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      binding.previewPanel.scrollIntoView?.({ block: "start" });
+      binding.back.focus?.({ preventScroll: true });
     };
     const backToEdit = () => {
       binding.previewPanel.classList.add("hidden");

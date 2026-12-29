@@ -94,6 +94,8 @@ def build(output, pdfjs, download_url=None, skill_release_tag=None, previous_pag
     (pages / "_routes.json").write_text(json.dumps({"version": 1, "include": ["/api/*", "/healthz"], "exclude": []}))
     from scripts.fingerprint_web_assets import fingerprint
     asset_manifest = fingerprint(pages, previous_pages)
+    from scripts.product_seo import apply_product_seo
+    apply_product_seo(pages, previous_pages)
     shutil.copyfile(ROOT / "deploy/cloudflare/worker.py", runtime / "worker.py")
     for name in ("wrangler.jsonc", "pyproject.toml", "pylock.toml"):
         shutil.copyfile(ROOT / "deploy/cloudflare" / name, worker / name)

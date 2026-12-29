@@ -222,10 +222,28 @@ const connected = Conversation.connectedHistory([
   Conversation.createMessage(historySession, "USER", "latest failed orphan", "2026-09-04T04:10:06.000Z"),
 ]);
 assert.deepEqual(connected.map((entry) => entry.content), ["first", "answer", "retry", "retry answer"]);
+const steeredHistory = Conversation.connectedHistory([
+  { ...Conversation.createMessage(historySession, "USER", "original request", "2026-09-04T04:11:01.000Z"), turn_id: "same-turn" },
+  { ...Conversation.createMessage(historySession, "USER", "accepted correction", "2026-09-04T04:11:02.000Z"), turn_id: "same-turn" },
+  { ...Conversation.createMessage(historySession, "ASSISTANT", "steered answer", "2026-09-04T04:11:03.000Z"), turn_id: "same-turn" },
+]);
+assert.deepEqual(steeredHistory.map(entry => entry.content), ["original request", "accepted correction", "steered answer"]);
 const memorySnapshot = { ...candidateA, memory_revision_count: 3 };
 const memoryCompile = (messages, delta = candidateDelta) => Conversation.compileContext({ job_revision: modelAccepted.revision, candidate_snapshot: memorySnapshot, candidate_delta: delta, source_excerpt_manifest: fromArtifact, human_message: "当前资料", messages });
 assert.deepEqual(memoryCompile(connected).history.map(entry => entry.role), ["USER", "USER"], "retain Human requirements while excluding unbound old assistant conclusions; saved corrections remain current authority");
 assert.equal(memoryCompile(connected.map((entry) => entry.role === "ASSISTANT" ? { ...entry, candidate_fingerprint: candidateA.aggregate_fingerprint } : entry)).history.length, 4);
+const legacyTurnMessages = [
+  { ...connected[0], turn_id: "historical-turn" },
+  { ...connected[1], candidate_fingerprint: candidateA.aggregate_fingerprint },
+];
+assert.deepEqual(memoryCompile(legacyTurnMessages).history.map(entry => entry.content), ["first", "answer"], "existing untagged assistant replies remain usable with their adjacent Human turn");
+assert.deepEqual(memoryCompile([
+  legacyTurnMessages[0],
+  { ...legacyTurnMessages[0], message_id: "accepted-follow-up", content: "accepted follow-up" },
+  legacyTurnMessages[1],
+]).history.map(entry => entry.content), ["first", "accepted follow-up", "answer"], "legacy replies follow the final accepted Human in the same turn");
+assert.deepEqual(memoryCompile([legacyTurnMessages[0], { ...legacyTurnMessages[1], turn_id: "another-turn" }]).history.map(entry => entry.content), ["first"], "an explicitly different turn cannot be borrowed");
+assert.deepEqual(memoryCompile([legacyTurnMessages[0], { ...legacyTurnMessages[1], candidate_fingerprint: "sha256:stale" }]).history.map(entry => entry.content), ["first"], "legacy compatibility never revives stale Candidate conclusions");
 const removedMemoryDelta = { ...candidateDelta, provider_view: [{ change_ref: "candidate-change-1", change: "REMOVED", layer: "CONFIRMED", previous_candidate: { item_type: "PERSONAL_MEMORY", summary: "removed private preference" }, current_candidate: null, changed_fields: [] }] };
 assert(!JSON.stringify(memoryCompile([], removedMemoryDelta)).includes("removed private preference"));
 assert.equal(memoryCompile([], removedMemoryDelta).candidate_delta_coverage.complete, false);
@@ -289,7 +307,10 @@ assert.throws(() => Conversation.validateSemanticOutput({ ...output, action: "PR
 const analysis = Persistence.createAnalysis({ session, execution, job_revision: modelAccepted.revision, candidate_snapshot: candidateA, candidate_delta: candidateDelta, source_excerpt_manifest: fromArtifact, runtime_snapshot: runtimeSnapshot, output });
 assert.deepEqual(analysis.candidate_observation.provider_view, candidateA.provider_view);
 const assistant = Conversation.createMessage(session, "ASSISTANT", output.message, "2026-09-04T02:00:03Z");
-await Persistence.persistSuccessfulTurn(database, { execution, analysis, assistant_message: assistant });
+const savedTurn = await Persistence.persistSuccessfulTurn(database, { execution, analysis, assistant_message: assistant });
+assert.equal(savedTurn.assistant_message.turn_id, execution.execution_id);
+assert.equal(database.records.get("job_conversation_messages").get(assistant.message_id).turn_id, execution.execution_id);
+await assert.rejects(Persistence.persistSuccessfulTurn(database, { execution, analysis, assistant_message: { ...assistant, turn_id: "unrelated-turn" } }), /job_turn_message_mismatch/);
 const persistedHistorical = structuredClone(database.records.get("job_analyses").get(analysis.analysis_id));
 await CandidateContext.buildSnapshot(candidateAdded);
 assert.deepEqual(database.records.get("job_analyses").get(analysis.analysis_id), persistedHistorical);

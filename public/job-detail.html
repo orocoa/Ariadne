@@ -6,13 +6,18 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=hands-1" sizes="180x180" />
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <script src="/i18n.js?v=understanding-consistency-20261014"></script>
+    <script src="/i18n.js?v=understanding-consistency-20261014&amp;composer-control=20261110&amp;native-drop=20261111&amp;plan=20261229"></script>
     <title>Ariadne · 职位详情</title>
-    <link rel="stylesheet" href="/styles.css?v=candidate-job-parity-v1&amp;vi=1&amp;top-edit=1&amp;composer=4&amp;edit-footer=1&amp;wave=1">
-    <link rel="stylesheet" href="/personal-understanding.css">
+    <link rel="stylesheet" href="/styles.css?v=candidate-job-parity-v1&amp;vi=1&amp;top-edit=1&amp;composer=4&amp;edit-footer=1&amp;wave=1&amp;conversation-polish=20261110&amp;layout=20261111&amp;conversation=20261111&amp;detail=20261229">
+    <link rel="stylesheet" href="/personal-understanding.css?conversation=20261111">
     <link rel="stylesheet" href="/wave-physics-loader.css?v=2">
     <link rel="stylesheet" href="/job-application.css?v=journal-input-3">
-  </head>
+    <link rel="stylesheet" href="/conversation-activity.css?v=status-smooth-20261110" data-conversation-activity>
+    <link rel="stylesheet" href="/conversation-feedback.css?v=status-smooth-20261110" data-turn-feedback>
+  <link rel="stylesheet" href="/partition-navigation.css?v=1">
+  <link rel="stylesheet" href="/file-library.css?v=card-files-2">
+  <link rel="stylesheet" href="/detail-work.css?v=20261229">
+</head>
   <body class="v1-body" data-v1-page="job-detail">
     <main class="v1-page-shell v1-detail-shell" data-ariadne-shell="detail">
       <header class="v1-topbar">
@@ -33,7 +38,29 @@
           <p id="job-company" class="v1-detail-subtitle"></p><p id="job-location" class="v1-detail-time"></p>
           <section class="v1-detail-block"><p class="v1-section-label">摘要</p><p id="job-summary" class="v1-detail-summary"></p></section>
           <section class="v1-detail-block"><p class="v1-section-label">任职要求</p><div id="job-requirements" class="v1-requirement-list"></div></section>
-          <section class="v1-detail-block"><p class="v1-section-label">来源</p><p id="job-source" class="v1-source-note"></p></section>
+          <section class="v1-detail-block" id="job-plan" aria-labelledby="job-plan-heading" hidden>
+            <div class="evidence-heading v1-edit-actions">
+              <p class="v1-section-label" id="job-plan-heading"><span>差距与行动</span> <span id="job-action-count"></span></p>
+              <button class="v1-edit-text-action" id="job-plan-ask" type="button" hidden>在对话中分析</button>
+              <button class="v1-edit-text-action" id="job-action-add" type="button">添加行动</button>
+            </div>
+            <p class="v1-inline-message" id="job-plan-message" role="status" hidden></p>
+            <div class="edit-draft" id="job-action-draft" role="status" hidden></div>
+            <form id="job-action-form" class="v1-edit-form" hidden>
+              <label class="v1-edit-field">下一步<textarea id="job-action-text" rows="2" required></textarea></label>
+              <div class="evidence-fields">
+                <label class="v1-edit-field">差距类型<select id="job-action-gap"></select></label>
+                <label class="v1-edit-field">对应要求<select id="job-action-requirement"></select></label>
+              </div>
+              <div class="v1-edit-actions evidence-tools">
+                <button type="submit" class="v1-edit-text-action">保存行动</button>
+                <button id="job-action-cancel" type="button" class="v1-edit-text-action" data-edit-cancel>取消</button>
+              </div>
+            </form>
+            <div id="job-actions"></div>
+            <div id="job-suggestions"></div>
+          </section>
+          <section class="v1-detail-block" hidden><p class="v1-section-label">来源</p><div id="job-source"></div></section>
           <section class="v1-detail-block" aria-labelledby="job-application-heading">
             <p id="job-application-heading" class="v1-section-label">投递记录 · <span id="job-application-stage">正在读取…</span></p>
           </section>
@@ -58,19 +85,18 @@
               <div id="job-journal-editor"></div>
               <button id="job-journal-add" class="v1-edit-text-action" type="button">添加更多</button>
             </section>
-            <div class="v1-button-row v1-edit-actions" data-ariadne-edit-actions><button id="preview-job-edit" class="v1-edit-text-action" data-edit-preview type="submit">保存</button><span class="v1-edit-secondary-actions"><button id="cancel-job-edit" class="v1-edit-text-action" data-edit-cancel type="button">取消</button><button id="open-job-delete" class="v1-edit-text-action v1-detail-remove-button" data-edit-destructive type="button">删除</button></span></div>
+            <div class="v1-button-row v1-edit-actions" data-ariadne-edit-actions><button id="preview-job-edit" class="v1-edit-text-action" data-edit-preview type="submit">预览修改</button><span class="v1-edit-secondary-actions"><button id="cancel-job-edit" class="v1-edit-text-action" data-edit-cancel type="button">取消</button><button id="open-job-delete" class="v1-edit-text-action v1-detail-remove-button" data-edit-destructive type="button">删除</button></span></div>
           </form>
-          <section id="job-edit-preview" class="v1-patch-card hidden">
-            <p class="v1-section-label">直接编辑预览</p>
-            <div class="v1-diff-grid"><div><small>修改前</small><p id="job-edit-before"></p></div><div><small>修改后</small><p id="job-edit-after"></p></div></div>
+          <section id="job-edit-preview" class="v1-patch-card hidden" data-review-preview>
+            <p class="v1-section-label">修改预览</p>
+            <div data-edit-changes></div>
             <div class="v1-button-row" data-edit-preview-actions><button id="confirm-job-edit" class="v1-primary-button" data-edit-apply type="button">确认保存</button><button id="back-to-job-edit" class="v1-tertiary-button" data-edit-back type="button">返回编辑</button></div>
           </section>
         </article>
 
-        <aside id="job-ai-pane" class="v1-conversation-pane hidden" data-entry-confirmation="visit" aria-labelledby="job-ai-heading">
+        <aside id="job-ai-pane" class="v1-conversation-pane hidden" data-entry-confirmation="workspace" aria-labelledby="job-ai-heading">
           <div class="v1-conversation-heading"><p class="v1-section-label">AI 对话</p><span id="job-ai-runtime">仅限当前职位</span></div>
           <h2 id="job-ai-heading">职位智能分析</h2>
-          <p class="v1-conversation-copy">每次对话都会读取当前职位、投递状态、备注、求职记录文字与当前个人资料；未确认的 Working 信息会明确标注，不会写入正式个人资料。</p>
           <div id="job-conversation-messages" class="v1-conversation-messages v1-conversation-thread" aria-live="polite"></div>
           <div id="job-conversation-status" class="v1-conversation-status hidden" aria-live="polite"></div>
           <section id="job-patch-proposal" class="v1-patch-card hidden">
@@ -97,50 +123,63 @@
       <button class="v1-delete-popover-backdrop" type="button" data-delete-popover-cancel aria-label="关闭删除操作"></button>
       <section class="v1-delete-popover-menu" role="menu" aria-label="删除操作"><button data-job-delete-scope="card" class="v1-delete-popover-option destructive" type="button">仅删除这张卡片</button><button data-job-delete-scope="source" class="v1-delete-popover-option destructive" type="button">移除此文件导入的所有内容</button><button class="v1-delete-popover-option cancel" data-delete-popover-cancel type="button">取消</button></section>
     </div>
-    <script src="/conversation-output.js?v=6"></script>
-    <link rel="stylesheet" href="/content-find.css?v=continuity-search-1">
-    <script src="/content-find.js?v=continuity-search-1"></script>
-    <script src="/product-config.js"></script>
-    <script src="/product-shell.js"></script>
-    <script src="/product-transport.js"></script>
-    <script src="/model-settings-catalog-data.js"></script><script src="/model-settings.js"></script><script src="/runtime-selection-state.js?v=resume-task-1"></script>
-    <script src="/runtime-capabilities.js?v=runtime-gate-v1"></script>
-    <script src="/runtime-capability-gate.js?v=job-workspace-changes-v1"></script>
-    <script src="/workspace-storage-contract.js"></script>
-    <script src="/content-document.js?v=1"></script>
-    <script src="/content-browser-storage.js?v=1"></script>
-    <script src="/content-database.js?v=2"></script>
-    <script src="/truth-persistence-domain.js?v=job-intelligence-v1&amp;storage=1&amp;resume-stage=1"></script>
-    <script src="/raw-source-storage-domain.js?v=understanding-consistency-20261014"></script>
-    <script src="/job-intelligence-contract-manifest.js?v=job-workspace-changes-v1"></script>
-    <script src="/job-context-domain.js?v=job-intelligence-v1&amp;storage=1&amp;source-link=1"></script>
-    <script src="/personal-memory-domain.js?storage=1"></script>
-    <script src="/personal-context-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/personal-understanding-contract.js"></script>
-    <script src="/job-candidate-context-domain.js?v=understanding-consistency-20261014&amp;storage=1"></script>
-    <script src="/source-retrieval-domain.js?v=job-intelligence-v1"></script>
-    <script src="/job-conversation-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/job-conversation-persistence-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1"></script>
-    <script src="/wave-physics-loader.js?v=1"></script><script src="/processing-indicator-domain.js?v=ui-contract-addendum-v5&amp;wave=1"></script>
-    <script src="/conversation-ui-domain.js?v=chat-history-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-    <script src="/product-shell-domain.js?v=detail-behavior-v1"></script>
-    <script src="/local-context-lifecycle-domain.js?v=lifecycle-final-v1"></script>
-    <script src="/local-job-lifecycle-domain.js?v=lifecycle-final-v1"></script>
-    <script src="/job-followup-storage.js?v=2"></script>
-    <script src="/job-application-domain.js?v=job-workspace-changes-v1&amp;storage=1"></script>
-    <script src="/job-journal-domain.js?v=2"></script>
-    <script src="/job-journal-ui.js?v=job-workspace-changes-v1&amp;continuity=1"></script>
-    <script src="/v1-demo-domain.js?v=v1-motion-33&amp;storage=1&amp;resume-stage=1"></script>
-    <script src="/scoped-conversation-domain.js"></script>
-    <script src="/floating-window.js?v=v1-motion-33"></script>
-    <script src="/personal-memory-bridge.js"></script>
-    <script src="/job-workspace-changes.js?v=1"></script>
-    <script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1"></script>
-    <script src="/conversation-model-selector.js?v=model-effort-2"></script>
-    <script src="/conversation-attachments.js?v=resume-task-1"></script>
-    <script src="/resume-task-contract.js"></script>
-    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1"></script>
-    <script src="/resume-task-support.js?v=1&amp;continuity=1"></script>
-    <script src="/conversation-turn-transport.js?v=resume-task-1"></script>
-  </body>
+    <script src="/conversation-output.js?v=rareui-20261018&amp;composer-control=20261110"></script>
+    <link rel="stylesheet" href="/content-find.css?v=followup-only-20261110">
+    <script src="/content-find.js?v=followup-only-20261110&amp;composer-control=20261110"></script>
+    <script src="/product-config.js?composer-control=20261110"></script>
+    <script src="/product-shell.js?composer-control=20261110"></script>
+    <script src="/product-transport.js?composer-control=20261110"></script>
+    <script src="/model-settings-catalog-data.js?composer-control=20261110"></script><script src="/model-settings.js?composer-control=20261110"></script><script src="/runtime-selection-state.js?v=consent-once-20261110&amp;composer-control=20261110"></script>
+    <script src="/runtime-capabilities.js?v=runtime-gate-v1&amp;composer-control=20261110"></script>
+    <script src="/runtime-capability-gate.js?v=job-workspace-changes-v1&amp;composer-control=20261110&amp;card-actions=20261111"></script>
+    <script src="/workspace-storage-contract.js?composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/content-document.js?v=1&amp;composer-control=20261110"></script>
+    <script src="/content-browser-storage.js?v=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/content-database.js?v=2&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/current-records-repository.js?v=card-state-1"></script>
+    <script src="/candidate-state-domain.js?v=card-state-1"></script>
+    <script src="/truth-persistence-domain.js?v=job-intelligence-v1&amp;storage=1&amp;resume-stage=1&amp;composer-control=20261110&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/raw-source-storage-domain.js?v=understanding-consistency-20261014&amp;composer-control=20261110&amp;native-drop=20261111&amp;review=20261229"></script>
+    <script src="/job-intelligence-contract-manifest.js?v=job-workspace-changes-v1&amp;composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/job-context-domain.js?v=job-intelligence-v1&amp;storage=1&amp;source-link=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/personal-memory-domain.js?storage=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/personal-context-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110&amp;files=card-files-2"></script>
+    <script src="/personal-understanding-contract.js?composer-control=20261110"></script>
+    <script src="/job-candidate-context-domain.js?v=understanding-consistency-20261014&amp;storage=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/source-retrieval-domain.js?v=job-intelligence-v1&amp;composer-control=20261110"></script>
+    <script src="/job-conversation-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110&amp;conversation=20261111&amp;files=card-files-2"></script>
+    <script src="/job-conversation-persistence-domain.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;composer-control=20261110&amp;conversation=20261111&amp;plan=20261229"></script>
+    <script src="/wave-physics-loader.js?v=1&amp;composer-control=20261110"></script><script src="/processing-indicator-domain.js?v=ui-contract-addendum-v5&amp;wave=1&amp;composer-control=20261110"></script>
+    <script src="/conversation-activity.js?v=status-smooth-20261110&amp;composer-control=20261110"></script>
+    <script src="/composer-draft-store.js?v=steer-20261110&amp;composer-control=20261110"></script>
+    <script src="/conversation-control.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;conversation=20261111&amp;review=20261229"></script>
+    <script src="/conversation-ui-domain.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;layout=20261111&amp;card-actions=20261111&amp;review=20261229"></script>
+    <script src="/product-shell-domain.js?v=detail-behavior-v1&amp;composer-control=20261110&amp;layout=20261111&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/local-context-lifecycle-domain.js?v=lifecycle-final-v1&amp;composer-control=20261110"></script>
+    <script src="/local-job-lifecycle-domain.js?v=lifecycle-final-v1&amp;composer-control=20261110"></script>
+    <script src="/job-followup-storage.js?v=2&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/job-application-domain.js?v=job-workspace-changes-v1&amp;storage=1&amp;composer-control=20261110"></script>
+    <script src="/job-journal-domain.js?v=2&amp;composer-control=20261110"></script>
+    <script src="/job-journal-ui.js?v=job-workspace-changes-v1&amp;continuity=1&amp;composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/v1-demo-domain.js?v=v1-motion-33&amp;storage=1&amp;resume-stage=1&amp;composer-control=20261110&amp;plan=20261229"></script>
+    <script src="/scoped-conversation-domain.js?composer-control=20261110"></script>
+    <script src="/floating-window.js?v=v1-motion-33&amp;composer-control=20261110"></script>
+    <script src="/card-edit-domain.js?v=1"></script>
+    <script src="/job-workspace-changes.js?v=1&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/page-navigation.js?v=refactor-20261110&amp;conversation=20261111"></script>
+    <script src="/file-library-domain.js?v=card-files-2"></script><script src="/file-library.js?v=card-files-2&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/job-evidence-domain.js?v=20261229"></script>
+    <script src="/job-evidence-ui.js?v=20261229"></script>
+    <script src="/detail-edit.js?v=20261229"></script>
+    <script src="/page-services.js?v=architecture-1&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/job-pages.js?v=architecture-1&amp;review=20261229&amp;plan=20261229"></script>
+    <script src="/v1-pages.js?v=understanding-consistency-20261014&amp;resume-stage=1&amp;continuity=1&amp;composer-control=20261110&amp;refactor=20261110&amp;conversation=20261111&amp;native-drop=20261111&amp;files=card-files-2&amp;card-actions=20261111&amp;review=20261229"></script>
+    <script src="/conversation-model-selector.js?v=model-effort-2&amp;composer-control=20261110"></script>
+    <script src="/conversation-attachments.js?v=steer-20261110&amp;composer-control=20261110&amp;review=20261229"></script>
+    <script src="/resume-task-contract.js?composer-control=20261110"></script>
+    <script src="/resume-task-domain.js?v=understanding-consistency-20261014&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/resume-task-support.js?v=1&amp;continuity=1&amp;composer-control=20261110"></script>
+    <script src="/conversation-turn-transport.js?v=status-smooth-20261110&amp;composer-control=20261110&amp;card-actions=20261111&amp;review=20261229"></script>
+  <script src="/partition-navigation.js?v=card-files-2&amp;review=20261229"></script>
+</body>
 </html>

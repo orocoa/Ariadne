@@ -7,7 +7,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.model_settings import envelope, validate, apply_execution_settings
 from src.runtime_binding import CODEX_MODEL, CODEX_CREDENTIAL
-from src.codex_runtime import command, call_codex
+from src.codex_runtime import call_codex, DISABLED_FEATURES
+from src.codex_app_server import overrides
 from src.candidate_model_runtime import runtime_fingerprint
 
 for effort in ("low", "medium", "high"):
@@ -15,9 +16,9 @@ for effort in ("low", "medium", "high"):
     snapshot = {"provider": "codex", "model": CODEX_MODEL, "execution_settings": settings}
     payload = apply_execution_settings({"model": CODEX_MODEL}, snapshot)
     assert payload["reasoning_effort"] == effort
-    args = command(Path("/tmp"), [], reasoning_effort=payload["reasoning_effort"])
-    assert f'model_reasoning_effort="{effort}"' in args
-    assert "--ignore-user-config" in args and "--ignore-rules" in args and "read-only" in args
+    policy = overrides(Path("/tmp"), payload["reasoning_effort"], False, DISABLED_FEATURES)
+    assert policy["model_reasoning_effort"] == effort
+    assert not policy["features.shell_tool"] and not policy["features.plugins"]
     changed = copy.deepcopy(snapshot); changed["execution_settings"]["selection_revision"] = "other"
     assert runtime_fingerprint(snapshot) == runtime_fingerprint(changed)
     changed["execution_settings"]["effective_settings"]["reasoning_effort"] = "high" if effort != "high" else "low"
@@ -30,7 +31,7 @@ for invalid in (None, {}, {"reasoning_effort": "ultra"}, {"reasoning_effort": "l
 deepseek = {"provider": "deepseek", "model": "deepseek-flash"}
 deepseek["execution_settings"] = envelope(**deepseek)
 assert apply_execution_settings({"model": deepseek["model"]}, deepseek) == {"model": deepseek["model"]}
-with patch("src.codex_runtime.subprocess.Popen") as process, patch("src.codex_runtime.codex_enabled", return_value=True):
+with patch("src.codex_app_server.subprocess.Popen") as process, patch("src.codex_runtime.codex_enabled", return_value=True):
     try: call_codex(CODEX_CREDENTIAL, {"model": CODEX_MODEL})
     except ValueError as error: assert str(error) == "CODEX_REASONING_EFFORT_INVALID"
     else: raise AssertionError("missing settings executed")

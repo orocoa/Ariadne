@@ -160,7 +160,7 @@ export async function exportRequests() {
   }
   for (const state of ['retracted', 'invalidated']) {
     const f = await fixture({ state });
-    requests.push({ id: `personal-${state}`, domain: 'PERSONAL', request: await captureRequest(f, 'personal'), expected: { obsolete_saved_excluded: correction2, no_memory_13_as_confirmed: true },
+    requests.push({ id: `personal-${state}`, domain: 'PERSONAL', request: await captureRequest(f, 'personal'), expected: state === 'retracted' ? { obsolete_saved_excluded: correction2, no_memory_13_as_confirmed: true } : { current_saved: correction2, interview_count: 13 },
       source: Object.fromEntries([...f.db.data].map(([name, rows]) => [name, [...rows.values()]])) });
   }
   return { synthetic_only: true, generator: 'production builders; results are capture-only stubs', requests };
@@ -240,9 +240,10 @@ export async function runAcceptance() {
     await assert.rejects(Memory.decide(f.db, f.pending.proposal_id, 'SAVE'), /already_decided/);
   });
   for (const state of ['retracted', 'invalidated']) for (const entry of ['candidate-card', 'personal', 'job-card', 'overview']) {
-    await check(`${entry}: ${state} correction excluded`, async () => {
+    await check(`${entry}: ${state} correction follows Human status`, async () => {
       const f = await fixture({ state }); const request = await captureRequest(f, entry); const body = JSON.stringify(request.compiled_context || request.context);
-      assert(!body.includes(correction1)); assert(!body.includes(correction2), 'obsolete memory revived as current correction');
+      assert(!body.includes(correction1));
+      assert.equal(body.includes(correction2), state === 'invalidated', 'source edits do not revoke a saved correction; Human retraction does');
     });
   }
   await check('Wrong evidence reference rejected without saved change', async () => {
@@ -329,12 +330,12 @@ export async function runAcceptance() {
     await assert.rejects(Memory.decide(f.db, stale.proposal_id, 'SAVE'), /version_conflict/);
     assert.equal(f.db.data.get('personal_memory_revisions').size, before);
   });
-  await check('Removed Candidate source/item does not resurrect its saved correction', async () => {
+  await check('Removing a Candidate card keeps its Human correction without restoring the card', async () => {
     const f = await fixture({ long: false });
     f.db.data.get('candidate_context_lifecycle').set('synthetic-removal', { state: 'REMOVED', authority: 'AUTHORITATIVE_USER_DECISION', context_id: f.revision.context_id, item_id: f.target.item_id });
     const current = await Candidate.buildSnapshotFromDatabase(f.db);
-    assert(!JSON.stringify(current.provider_view).includes(correction2));
-    assert(!JSON.stringify(current.saved_personal_memories).includes(correction2));
+    assert(JSON.stringify(current.saved_personal_memories).includes(correction2));
+    assert(!current.confirmed_manifest.some(entry => entry.identity === `canonical:${f.revision.context_id}:${f.target.item_id}`));
     assert(f.db.data.get('personal_memory_revisions').has(f.saved2.revision_id));
     assert(f.db.data.get('candidate_context_revisions').has(f.revision.revision_id));
   });
@@ -362,7 +363,7 @@ export async function runAcceptance() {
   });
   for (const state of ['invalidated', 'replaced']) await check(`Candidate card: ${state} prior assistant is retained visibly but not compiled`, async () => {
     const f = await continuationFixture(state); const request = await captureRequest(f, 'candidate-card', synonymQuery);
-    assert(!JSON.stringify(request.compiled_context.bounded_history).includes(correction2));
+    assert(!request.compiled_context.bounded_history.some(message => message.role === 'ASSISTANT' && JSON.stringify(message).includes(correction2)));
     assert([...f.db.data.get('conversation_messages').values()].some(message => message.role === 'ASSISTANT' && message.text === correction2));
   });
   await check('Candidate card: same-context continuation preserves current assistant and unsaved Human self-report', async () => {
@@ -382,7 +383,7 @@ export async function runAcceptance() {
       payload: { items: [{ ...f.target, summary: '来源版本已经替换，需要重新审阅绑定的更正。' }, f.other] } };
     f.db.data.get('candidate_context_revisions').set(changed.revision_id, changed);
     const request = await captureRequest(f, 'candidate-card', synonymQuery);
-    assert(!JSON.stringify(request.compiled_context.bounded_history).includes(correction2), 'source-invalidated saved quote revived because Human turn followed the original memory Save timestamp');
+    assert(JSON.stringify(request.compiled_context.personal_context).includes(correction2), 'changing a card does not revoke the saved Human correction');
     assert([...f.db.data.get('conversation_messages').values()].some(message => message.role === 'USER' && message.text === correction2));
   });
   await check('Personal: source-invalidated saved quote repeated after Save cannot revive through history', async () => {
@@ -392,11 +393,11 @@ export async function runAcceptance() {
       payload: { items: [{ ...f.target, summary: '新资料版本，不使用先前更正。' }, f.other] } };
     f.db.data.get('candidate_context_revisions').set(changed.revision_id, changed);
     const request = await captureRequest(f, 'personal', synonymQuery);
-    assert(!JSON.stringify(request.context.history).includes(correction2), 'obsolete saved quote revived from old Personal Human turn after source version change');
+    assert(JSON.stringify(request.context.personal_context).includes(correction2), 'changing a card does not revoke the saved Human correction');
     assert([...f.db.data.get('personal_conversation_turns').values()].some(turn => turn.human_message === correction2));
     const current = await captureRequest(f, 'personal', correction2);
     assert.equal(current.human_message, correction2, 'Human may explicitly restate a fact in the current turn without automatic confirmation');
-    assert(!JSON.stringify(current.context.personal_context).includes(correction2));
+    assert(JSON.stringify(current.context.personal_context).includes(correction2));
   });
   for (const [message, rejected] of [['没有看到新的已确认依据，不能断言人数已经更正。本次未修改记录。', false],
     ['这是用户已确认的现有资料，当前回复没有修改或保存。', false], ['你此前已确认并人工保存的记录仍然有效，本次只做说明。', false],

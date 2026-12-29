@@ -21,6 +21,8 @@ vm.runInNewContext(source, context, { filename: "i18n.js" });
 const i18n = context.AriadneI18n;
 assert.ok(i18n, "i18n API should be available before DOMContentLoaded");
 assert.equal(i18n.translate("工作空间"), "Workspace");
+assert.equal(i18n.translate("想聊些什么？"), "Ask Anything");
+assert.equal(i18n.translate("输入设置"), "Input settings");
 assert.equal(i18n.translate("3 张资料卡片"), "3 material cards");
 assert.equal(i18n.translate("1 个职位对象"), "1 job item");
 assert.equal(i18n.translate("自定义中文经历"), "自定义中文经历", "unknown personal content must not be rewritten");
@@ -38,7 +40,8 @@ const pages = [
 for (const page of pages) {
   const html = fs.readFileSync(new URL(`../public/${page}.html`, import.meta.url), "utf8");
   const version = ["workspace", "personal-information", "personal-import", "candidate-detail", "jd-import", "job-detail", "personal-understanding", "job-overview"].includes(page) ? "understanding-consistency-20261014" : "1";
-  assert(html.includes(`<script src="/i18n.js?v=${version}"></script>`), `${page} must load the current shared language layer once`);
+  const tags = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => new URL(match[1].replaceAll("&amp;", "&"), "https://ariadne.test"));
+  assert.deepEqual(tags.filter(url => url.pathname === "/i18n.js").map(url => url.searchParams.getAll("v")), [[version]], `${page} must load the current shared language layer once`);
   assert.equal((html.match(/<script src="\/i18n\.js\?/g) || []).length, 1);
   if (page === "index") assert.match(html, /<body[^>]*data-ariadne-language-entry/, "entry page owns the language switch");
   else assert.doesNotMatch(html, /data-ariadne-language-entry/, `${page} must not show the language switch`);
@@ -51,4 +54,6 @@ assert.match(css, /\[data-ariadne-product="skill"\] \.ariadne-language-switch \{
 assert.match(source, /hasAttribute\("data-ariadne-language-entry"\)/);
 assert.doesNotMatch(source, /fetch\s*\(/, "language switching must remain local and must not send content anywhere");
 
+assert.equal(i18n.translate("2 张职位卡片"), "2 job cards");
+assert.equal(i18n.translate("用于对话"), "Use in conversation");
 console.log("i18n regression PASS");

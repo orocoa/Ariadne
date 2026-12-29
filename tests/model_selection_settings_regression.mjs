@@ -5,7 +5,7 @@ const Settings=require('../public/model-settings.js'), Selection=require('../pub
 const Gate=require('../public/runtime-capability-gate.js'), Runtime=require('../public/runtime-capabilities.js');
 const Lifecycle=require('../public/model-import-lifecycle-domain.js');
 const values=new Map(), storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
-globalThis.localStorage=storage;
+globalThis.localStorage=storage;storage.setItem("ariadne-content-workspace-v1","a".repeat(32));
 const sol={mode:'model',provider:'codex',model:'gpt-5.6-sol'}, ds={mode:'model',provider:'deepseek',model:'deepseek-flash'};
 storage.setItem(Gate.CURRENT_RUNTIME_STORAGE_KEY,JSON.stringify(sol));
 const chosen=(runtime,effort)=>({...runtime,execution_settings:Settings.envelope(runtime,effort?{reasoning_effort:effort}:{})});
@@ -63,12 +63,14 @@ assert.equal(selected.model,luna.model);
 assert.equal(selected.execution_settings.effective_settings.reasoning_effort,'max');
 assert.equal(Selection.resolve('personal_understanding','different-scope').model,luna.model);
 assert.equal(Selection.resolve('personal_understanding','different-scope').execution_settings.effective_settings.reasoning_effort,'max');
+assert.equal(Selection.resolve('candidate_conversation','a').model,luna.model,'an old per-page preference cannot override the last Skill choice');
+assert.equal(Selection.resolve('job_overview','a').execution_settings.effective_settings.reasoning_effort,'max');
 assert.equal(JSON.parse(storage.getItem(Gate.CURRENT_RUNTIME_STORAGE_KEY)).model,luna.model);
 assert.equal(Gate.modelDescriptorForRuntime(luna,'job_conversation').model_id,luna.model);
 assert.equal(Gate.isModelRuntimeEligible({...luna,model:'unqualified'}),false);
 assert.throws(()=>Settings.validate(Settings.envelope({...luna,model:'gpt-5.5'},{reasoning_effort:'max'}),'codex','gpt-5.5'),/unsupported/);
 await Selection.beforeDispatch(selected,'personal_understanding');
-assert.equal(confirmations,2,'new model requires new consent');
+assert.equal(confirmations,1,'same recipient and workspace reuse consent after model/effort changes');
 console.log('dynamic_models_scope_effort_consent=PASS');
 
 // The real Skill product adapter restores the stored choice after a new page boot.
@@ -84,7 +86,10 @@ assert.equal(shell.AriadneProduct.runtime({mode:'local'}).model,sol.model,'first
 console.log('Skill last model/effort, new scope, restart restoration and provider boundary PASS');
 
 storage.setItem(Gate.CURRENT_RUNTIME_STORAGE_KEY,JSON.stringify(sol));
-storage.setItem('ariadne-model-selection-v2',JSON.stringify({default:{provider:'codex',model:sol.model,settings:{reasoning_effort:'medium'},revision:'old'},overrides:{previous:{provider:'codex',model:luna.model,settings:{reasoning_effort:'high'},revision:'last-choice'}},revision:'last-choice'}));
+storage.setItem('ariadne-model-selection-v2',JSON.stringify({default:{provider:'codex',model:sol.model,settings:{reasoning_effort:'medium'},revision:'old'},overrides:{previous:{provider:'codex',model:luna.model,settings:{reasoning_effort:'high'},revision:'last-choice'},job_overview:{provider:'codex',model:sol.model,settings:{reasoning_effort:'low'},revision:'stale-page'}},revision:'last-choice'}));
 assert.equal(Selection.resolve('personal_understanding','migrated-new-scope').model,luna.model);
 assert.equal(Selection.resolve('personal_understanding','migrated-new-scope').execution_settings.effective_settings.reasoning_effort,'high');
+assert.equal(Selection.resolve('personal_understanding','previous').execution_settings.effective_settings.reasoning_effort,'high');
+assert.equal(Selection.resolve('job_overview','job_overview').model,luna.model,'stale page settings must not win over the explicitly latest Skill selection');
+assert.equal(Selection.resolve('job_overview','job_overview').execution_settings.effective_settings.reasoning_effort,'high');
 console.log('Previous Skill scoped selection restored by exact latest revision PASS');

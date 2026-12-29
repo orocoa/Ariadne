@@ -2,7 +2,7 @@
 
 Ariadne 帮你整理简历和项目材料、理解目标岗位，并对照原件审阅 AI 建议。由你决定保存哪些修改。
 
-[安装 Ariadne Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity) · [安装说明](docs/current/ARIADNE_SKILL.md) · [English README](README.md)
+[安装 Ariadne Skill](https://github.com/orocoa/Ariadne/releases/latest) · [安装说明](docs/current/ARIADNE_SKILL.md) · [English README](README.md)
 
 请在 Codex 中要求安装上方 Release 的完整 ZIP，核对发布的 SHA-256。升级时保留已有工作区，再发送 `$ariadne 打开 Ariadne`。
 
@@ -39,9 +39,11 @@ Ariadne 帮你结合自己的经历，理解一个真正关心的岗位。你可
 ## 发布说明
 
 <details>
-<summary><strong>当前 Skill（2026-10-14）与历史发布状态</strong>（点击展开）</summary>
+<summary><strong>当前 Skill（2026-12-29）与历史发布状态</strong>（点击展开）</summary>
 
-2026-10-14：最新[完整 Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)绑定源码 `d18feb1`，包含对话要求保留、资料更新后完整前稿续改、本地文字查找及已完成的更正一致性/PDF 修复。本机 Skill、官网/API 与安装清单均已同步此版；原资料、登录与已有模型选择保留。[发布状态](docs/current/RELEASE_20261014_CONTINUITY.md)。
+[2026-12-29 完整 Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261229-evidence) · 保存前逐项核对修改，恢复未完成的编辑，在职位要求、个人资料和原件之间定位，按职位跟进差距与行动清单。
+
+2026-10-14 [完整 Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261014-continuity)绑定源码 `d18feb1`，包含对话要求保留、资料更新后完整前稿续改、本地文字查找及已完成的更正一致性/PDF 修复。本机 Skill、官网/API 与安装清单均已同步此版；原资料、登录与已有模型选择保留。[发布状态](docs/current/RELEASE_20261014_CONTINUITY.md)。
 
 以下为 2026-10-13 当时的发布状态：[完整 Skill](https://github.com/orocoa/Ariadne/releases/tag/skill-20261013-source-icons)包含 Codex 新型号自动资格验证、Enter 发送 / Shift+Enter 换行、职位原件命名与下载及无底色操作图标，并修复切换原件时误操作旧来源、Model 直接导入遗漏名称的问题。官网安装入口已同步此包；Web/API 产品运行仍为 9 月 28 日源码 `126c775`。已有模型选择和导入默认不自动改变。[更新记录](CHANGELOG.md)。
 

@@ -5,15 +5,22 @@
     || (typeof module === "object" && module.exports ? require("./truth-persistence-domain.js") : null);
   const manifest = root.AriadneJobIntelligenceContract
     || (typeof module === "object" && module.exports ? require("../data/job_intelligence_contract_v1.json") : null);
-  const api = factory(truth, manifest);
+  const records = root.AriadneCurrentRecords || (typeof module === "object" && module.exports ? require("./current-records-repository.js") : null);
+  const api = factory(truth, manifest, records);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadneJobContext = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function createJobContextDomain(Truth, Manifest) {
+}(typeof globalThis !== "undefined" ? globalThis : this, function createJobContextDomain(Truth, Manifest, Records) {
   if (!Truth || !Manifest) throw new Error("job_context_dependencies_required");
 
   const PAYLOAD_CONTRACT = Manifest.job_context_payload_version;
   const CHANGE_PROPOSAL_CONTRACT = Manifest.job_change_proposal_version;
   const CONTENT_ORIGINS = Object.freeze(["SOURCE_DERIVED", "HUMAN_EDITED", "HUMAN_CONFIRMED", "MODEL_PROPOSED"]);
+
+  async function currentRecords(database, contextId = null, { sources = false } = {}) {
+    const names = ["job_context_revisions", "job_context_lifecycle", ...(sources ? ["source_documents"] : [])];
+    const where = contextId ? { context_id: contextId } : {};
+    return Records.read(database, names, { job_context_revisions: where, job_context_lifecycle: where });
+  }
   const EDITABLE_FIELDS = Object.freeze([...Manifest.editable_job_fields]);
   const REQUIREMENT_HEADINGS = Object.freeze([
     "任职要求", "岗位要求", "职位要求", "任职资格", "我们要找的人", "我们希望你", "我们需要你",
@@ -73,6 +80,9 @@
       ? value.source_document_ids.map((entry) => requiredText(entry, "job_source_id_invalid", 256))
       : (() => { throw new JobContextError("job_source_ids_invalid"); })();
     if (!sourceIds.length || new Set(sourceIds).size !== sourceIds.length) throw new JobContextError("job_source_ids_invalid");
+    if (requirements.some(entry => entry.grounding_refs.some(ref => !sourceIds.includes(ref.source_document_id)))) {
+      throw new JobContextError("job_requirement_grounding_invalid");
+    }
     if (!Manifest.source_availability.includes(value.source_availability)) throw new JobContextError("job_source_availability_invalid");
     const fieldProvenance = value.field_provenance;
     if (!fieldProvenance || typeof fieldProvenance !== "object" || Array.isArray(fieldProvenance)) throw new JobContextError("job_field_provenance_invalid");
@@ -203,8 +213,8 @@
   function contextIdForProposal(proposal) { return `job-context-${safe(proposal.proposal_id)}`; }
 
   function latestRevision(revisions, contextId) {
-    return (revisions || []).filter((entry) => entry.context_type === "JOB" && (!contextId || entry.context_id === contextId))
-      .sort((left, right) => Number(right.version || 0) - Number(left.version || 0))[0] || null;
+    return latestRevisions(revisions).reduce((head, entry) =>
+      (!contextId || entry.context_id === contextId) && (!head || entry.version > head.version) ? entry : head, null);
   }
 
   function latestRevisions(revisions) {
@@ -229,71 +239,73 @@
       context_id: current.context_id, state: "REMOVED", removed_from_revision_id: current.revision_id,
       removed_at: new Date().toISOString(), reason: "USER_REMOVED", authority: Truth.AUTHORITY.lifecycle,
     });
+    return commitCurrentJob(database, current, [], removal, tx => tx.objectStore("job_context_lifecycle").add(removal));
+  }
+
+  // A removal and a direct edit both act on an observed active Job. Check the
+  // head and lifecycle in the transaction that commits every affected record.
+  function commitCurrentJob(database, current, stores, result, write) {
     return new Promise((resolve, reject) => {
-      const tx = database.transaction(["job_context_revisions", "job_context_lifecycle"], "readwrite");
+      const tx = database.transaction(["job_context_revisions", "job_context_lifecycle", ...stores], "readwrite");
       let revisions, lifecycle, failure;
-      const write = () => {
-        if (!revisions || !lifecycle) return;
-        const head = latestRevision(revisions, current.context_id);
-        if (!head || head.revision_id !== current.revision_id || head.version !== current.version) failure = new Error("context_version_conflict");
-        else if (!activeRevisions(revisions, lifecycle).some((entry) => entry.context_id === current.context_id)) failure = new Error("job_context_already_removed");
-        if (failure) { tx.abort(); return; }
-        tx.objectStore("job_context_lifecycle").add(removal);
+      const ready = () => {
+        if (!revisions || !lifecycle || failure) return;
+        try {
+          const head = latestRevision(revisions, current.context_id);
+          if (!head || head.revision_id !== current.revision_id || head.version !== current.version) throw new Error("context_version_conflict");
+          if (!activeRevisions([head], lifecycle).length) throw new Error("job_context_already_removed");
+          write(tx);
+        } catch (error) { failure = error; tx.abort(); }
       };
       const revisionRequest = tx.objectStore("job_context_revisions").getAll();
-      revisionRequest.onsuccess = () => { revisions = revisionRequest.result; write(); };
+      revisionRequest.onsuccess = () => { revisions = revisionRequest.result; ready(); };
       const lifecycleRequest = tx.objectStore("job_context_lifecycle").getAll();
-      lifecycleRequest.onsuccess = () => { lifecycle = lifecycleRequest.result; write(); };
-      tx.oncomplete = () => resolve(removal);
-      tx.onerror = tx.onabort = () => reject(failure || tx.error || new Error("job_context_removal_failed"));
+      lifecycleRequest.onsuccess = () => { lifecycle = lifecycleRequest.result; ready(); };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = tx.onabort = () => reject(failure || tx.error || new Error("job_context_write_failed"));
     });
   }
 
-  function acceptedPayload(proposal, edits = {}) {
-    const payload = clone(validateJobPayload(proposal.payload));
+  function editedPayload(original, edits, { confirm = false, idPrefix }) {
+    const payload = clone(validateJobPayload(original));
+    const origin = (prior, unchanged) => {
+      if (!unchanged) return "HUMAN_EDITED";
+      return confirm && ["SOURCE_DERIVED", "MODEL_PROPOSED"].includes(prior) ? "HUMAN_CONFIRMED" : prior;
+    };
     for (const field of EDITABLE_FIELDS) {
       if (!Object.hasOwn(edits, field)) continue;
-      const nextValue = field === "title" ? requiredText(edits[field], "job_title_required", 500) : (String(edits[field] || "").trim() || null);
-      const changed = nextValue !== payload[field];
-      payload[field] = nextValue;
-      payload.field_provenance[field] = changed ? "HUMAN_EDITED" : ["SOURCE_DERIVED", "MODEL_PROPOSED"].includes(payload.field_provenance[field]) ? "HUMAN_CONFIRMED" : payload.field_provenance[field];
+      const next = field === "title" ? requiredText(edits[field], "job_title_required", 500) : (String(edits[field] || "").trim() || null);
+      payload.field_provenance[field] = origin(payload.field_provenance[field], payload[field] === next);
+      payload[field] = next;
     }
     if (Array.isArray(edits.requirements)) {
-      payload.requirements = edits.requirements.map((entry, index) => validateRequirement({
-        ...entry,
-        requirement_id: entry.requirement_id || `job-requirement-${safe(proposal.source_document_ids[0])}-human-${index + 1}`,
-        content_origin: ["SOURCE_DERIVED", "MODEL_PROPOSED"].includes(entry.content_origin) ? "HUMAN_CONFIRMED" : "HUMAN_EDITED",
-        grounding_refs: entry.grounding_refs || [],
-      }));
+      // Line numbers change on insertion/removal. Only a stable ID may carry
+      // the original source reference and authority to a different position.
+      const byId = new Map(payload.requirements.map(entry => [entry.requirement_id, entry]));
+      payload.requirements = edits.requirements.map((entry, index) => {
+        const previous = byId.get(entry.requirement_id);
+        const unchanged = previous && previous.label === entry.label && previous.detail === entry.detail;
+        return validateRequirement({
+          ...entry,
+          requirement_id: entry.requirement_id || `job-requirement-${idPrefix}-${index + 1}`,
+          content_origin: origin(previous?.content_origin, unchanged),
+          grounding_refs: entry.grounding_refs ?? (unchanged ? previous.grounding_refs : []),
+        });
+      });
     }
     // Saving a field does not resolve unrelated unknowns in the source material.
     return validateJobPayload(payload);
+  }
+
+  function acceptedPayload(proposal, edits = {}) {
+    return editedPayload(proposal.payload, edits, { confirm: true, idPrefix: `${safe(proposal.source_document_ids[0])}-human` });
   }
 
   function workingPayload(proposal, edits = {}) {
     const checked = Truth.validateProposal(proposal);
     if (checked.proposal_type !== "JOB_CONTEXT" || checked.status !== "AWAITING_REVIEW") throw new JobContextError("job_working_proposal_invalid");
     if (!checked.warnings.includes("model_generated_non_authoritative")) throw new JobContextError("job_working_model_proposal_required");
-    const payload = clone(validateJobPayload(checked.payload));
-    for (const field of EDITABLE_FIELDS) {
-      if (!Object.hasOwn(edits, field)) continue;
-      const nextValue = field === "title" ? requiredText(edits[field], "job_title_required", 500) : (String(edits[field] || "").trim() || null);
-      if (nextValue !== payload[field]) payload.field_provenance[field] = "HUMAN_EDITED";
-      payload[field] = nextValue;
-    }
-    if (Array.isArray(edits.requirements)) {
-      payload.requirements = edits.requirements.map((entry, index) => {
-        const current = payload.requirements[index];
-        const unchanged = current && current.detail === entry.detail && current.label === entry.label;
-        return validateRequirement({
-          ...entry,
-          requirement_id: entry.requirement_id || current?.requirement_id || `job-requirement-${safe(checked.source_document_ids[0])}-working-${index + 1}`,
-          content_origin: unchanged ? current.content_origin : "HUMAN_EDITED",
-          grounding_refs: entry.grounding_refs || current?.grounding_refs || [],
-        });
-      });
-    }
-    return validateJobPayload(payload);
+    return editedPayload(checked.payload, edits, { idPrefix: `${safe(checked.source_document_ids[0])}-working` });
   }
 
   function workingSubjectFor(proposal, edits = {}) {
@@ -315,12 +327,17 @@
   }
 
   function reviewOutcome({ proposal, decision, edits = {}, current_revision: currentRevision = null, reviewed_at: reviewedAt = nowIso() }) {
+    if (!["CONFIRM", "EDIT_AND_CONFIRM", "REJECT"].includes(decision)) throw new JobContextError("job_review_decision_invalid");
+    if (proposal.proposal_type !== "JOB_CONTEXT") throw new JobContextError("job_review_proposal_invalid");
     const accepted = decision === "REJECT" ? null : acceptedPayload(proposal, edits);
+    if (accepted && JSON.stringify(accepted.source_document_ids) !== JSON.stringify(proposal.source_document_ids)) {
+      throw new JobContextError("job_source_ids_invalid");
+    }
     const review = Truth.validateReviewDecision({
       contract_id: "ariadne-context-review-decision-v1",
       review_id: id("review-job"),
       proposal_id: proposal.proposal_id,
-      decision: decision === "REJECT" ? "REJECT" : (Object.keys(edits).length ? "EDIT_AND_CONFIRM" : "CONFIRM"),
+      decision: decision === "CONFIRM" && Object.keys(edits).length ? "EDIT_AND_CONFIRM" : decision,
       reviewed_at: reviewedAt,
       accepted_payload: accepted,
       authority: Truth.AUTHORITY.review,
@@ -336,42 +353,28 @@
     });
   }
 
-  function getAll(database, storeName) {
-    if (storeName === "source_documents" && database.getAllMetadata) return database.getAllMetadata(storeName);
-    return new Promise((resolve, reject) => {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error || new JobContextError("job_persistence_read_failed"));
-    });
+  const getAll = Records.getAll;
+
+  function reviewBase(revisions, lifecycle, sourceIds) {
+    const expected = JSON.stringify(sourceIds);
+    const matches = activeRevisions(revisions, lifecycle)
+      .filter(entry => JSON.stringify(entry.provenance.source_document_ids) === expected);
+    if (matches.length > 1) throw new JobContextError("context_version_conflict");
+    return matches[0] || null;
   }
 
   async function persistReview(database, proposal, decision, edits = {}) {
-    const revisions = await getAll(database, "job_context_revisions");
-    const current = latestRevision(revisions.filter((revision) => revision.provenance?.source_document_ids?.includes(proposal.source_document_ids[0])));
-    return Truth.persistReviewOutcome(database, reviewOutcome({ proposal, decision, edits, current_revision: current }));
+    if (decision === "REJECT") return Truth.persistReviewOutcome(database, reviewOutcome({ proposal, decision }));
+    const records = await currentRecords(database);
+    const current = reviewBase(records.job_context_revisions, records.job_context_lifecycle, proposal.source_document_ids);
+    const outcome = reviewOutcome({ proposal, decision, edits, current_revision: current });
+    return Truth.persistReviewOutcome(database, outcome, { job_review_base: reviewBase });
   }
 
   function directEditProposal(currentRevision, edits) {
     const current = Truth.validateContextRevision(currentRevision);
     if (current.context_type !== "JOB") throw new JobContextError("job_direct_edit_revision_invalid");
-    const payload = clone(validateJobPayload(current.payload));
-    for (const field of EDITABLE_FIELDS) {
-      if (!Object.hasOwn(edits, field)) continue;
-      payload[field] = field === "title" ? requiredText(edits[field], "job_title_required", 500) : (String(edits[field] || "").trim() || null);
-      if (payload[field] !== current.payload[field]) payload.field_provenance[field] = "HUMAN_EDITED";
-    }
-    if (Array.isArray(edits.requirements)) {
-      payload.requirements = edits.requirements.map((entry, index) => {
-        const previous = current.payload.requirements[index];
-        const unchanged = previous && previous.label === entry.label && previous.detail === entry.detail;
-        return validateRequirement({
-          ...entry,
-          requirement_id: entry.requirement_id || previous?.requirement_id || `job-requirement-${safe(current.context_id)}-human-${index + 1}`,
-          content_origin: unchanged ? previous.content_origin : "HUMAN_EDITED",
-          grounding_refs: entry.grounding_refs || previous?.grounding_refs || [],
-        });
-      });
-    }
+    const payload = editedPayload(current.payload, edits, { idPrefix: `${safe(current.context_id)}-human` });
     const refs = payload.requirements.flatMap((entry) => entry.grounding_refs || []);
     return Truth.validateProposal({
       contract_id: "ariadne-context-proposal-v1",
@@ -382,7 +385,7 @@
       runtime_snapshot_id: current.provenance.runtime_snapshot_id,
       status: "AWAITING_REVIEW",
       created_at: nowIso(),
-      payload: validateJobPayload(payload),
+      payload,
       grounding_refs: refs.length ? refs : [{ source_document_id: current.provenance.source_document_ids[0], location: "human edit", excerpt_or_reference: "Human-authored Job field revision" }],
       warnings: [],
       uncertainties: [],
@@ -392,9 +395,13 @@
 
   async function persistDirectEdit(database, currentRevision, edits) {
     const proposal = directEditProposal(currentRevision, edits);
-    await Truth.persistRecord(database, "context_proposals", proposal);
     const outcome = reviewOutcome({ proposal, decision: "CONFIRM", current_revision: currentRevision });
-    return Truth.persistReviewOutcome(database, outcome);
+    return commitCurrentJob(database, currentRevision, ["context_proposals", "context_review_decisions"],
+      Object.freeze({ ...outcome, working_models: [] }), tx => {
+        tx.objectStore("context_proposals").add(clone(outcome.proposal));
+        tx.objectStore("context_review_decisions").add(clone(outcome.review_decision));
+        tx.objectStore("job_context_revisions").add(clone(outcome.revision));
+      });
   }
 
   function validateChangeProposal(value) {
@@ -568,7 +575,7 @@
   return Object.freeze({
     PAYLOAD_CONTRACT, CHANGE_PROPOSAL_CONTRACT, CONTENT_ORIGINS, EDITABLE_FIELDS, JobContextError,
     validateRequirement, validateJobPayload, normalizedLines, deriveJobPayload, proposalFor, structuringRunFor,
-    contextIdForProposal, latestRevision, latestRevisions, activeRevisions, persistRemoval, acceptedPayload, workingPayload, workingSubjectFor, reviewOutcome, getAll, persistReview,
+    contextIdForProposal, latestRevision, latestRevisions, activeRevisions, currentRecords, persistRemoval, acceptedPayload, workingPayload, workingSubjectFor, reviewOutcome, getAll, persistReview,
     directEditProposal, persistDirectEdit,
     validateChangeProposal, createChangeProposal, persistChangeProposal, revisionFromChangeProposal,
     changeDecision, persistAcceptedChange, persistRejectedChange, archivedSourceUrl, recordForUi,

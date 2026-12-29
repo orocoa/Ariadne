@@ -25,7 +25,7 @@
     "request_contract_version": "ariadne-job-conversation-runtime-request-v4",
     "result_contract_version": "ariadne-job-conversation-runtime-result-v2",
     "adapter_version": "deepseek-job-conversation-v13",
-    "prompt_version": "ariadne-job-intelligence-prompt-v12",
+    "prompt_version": "ariadne-job-intelligence-prompt-v13",
     "request_config_version": "deepseek-job-conversation-request-v12"
   },
   "gap_types": [
@@ -94,7 +94,7 @@
     "max_total_characters": 6000
   },
   "limits": {
-    "human_message": 8000,
+    "human_message": 64000,
     "history_turns": 8,
     "analysis_message": 12000,
     "findings": 48,

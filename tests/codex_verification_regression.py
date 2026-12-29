@@ -1,4 +1,4 @@
-"""Offline qualification: automatic discovery, exact visual results, persistence and identity."""
+"""Retained legacy verifier and records; production no longer invokes this gate."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import io
@@ -54,14 +54,14 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(len(self.threads), 1)
         for body in ({'enabled': True, 'consent': True}, {'enabled': False}, {'prompt': 'anything'}):
             with self.assertRaises(ValueError): self.v.configure(body, [ROW])
-        self.assertFalse(Models.qualified(ROW['model']))
+        self.assertFalse(bool(self.v.records().get(ROW['model'])))
 
     def test_missing_account_never_starts(self):
         with patch.object(V, 'context', return_value=None):
             self.assertFalse(self.v.refresh([ROW])['available'])
         self.assertEqual(self.threads, [])
 
-    def test_startup_catalog_automatically_starts_verification(self):
+    def test_startup_catalog_never_starts_verification(self):
         from src.product_application import skill_handler
         class Base:
             def local_request_allowed(self): return True
@@ -74,7 +74,7 @@ class VerificationTests(unittest.TestCase):
         with patch('src.product_application.codex_enabled', return_value=True):
             handler.do_GET()
         self.assertEqual(handler.status, 200)
-        self.assertEqual(len(self.threads), 1)
+        self.assertEqual(len(self.threads), 0)
         self.assertIn(b'AriadneModelSettingsCatalog', handler.wfile.getvalue())
 
     def test_queue_continues_without_menu_polling(self):
@@ -95,18 +95,17 @@ class VerificationTests(unittest.TestCase):
             list(pool.map(lambda i: (self.v if i % 2 else second).refresh([ROW]), range(10)))
         self.assertEqual(len(self.threads), 1)
         self.finish()
-        self.assertTrue(Models.qualified(ROW['model']))
-        validate(envelope('codex', ROW['model'], {'reasoning_effort': 'high'}), 'codex', ROW['model'])
+        self.assertIn(ROW['model'], self.v.records())
         self.v = V.Verification(self.temp.name)
         self.assertFalse(self.v.refresh([ROW])['active'])
-        self.assertTrue(Models.qualified(ROW['model']))
+        self.assertIn(ROW['model'], self.v.records())
         self.assertEqual(len(self.threads), 1)
 
     def test_failure_has_no_automatic_retry(self):
         self.enable(); self.finish(error=ValueError('VISUAL_RESULT_MISMATCH'))
         state = self.v.refresh([ROW])['models'][ROW['model']]
         self.assertEqual(state['status'], 'FAILED'); self.assertTrue(state['can_retry'])
-        self.assertFalse(Models.qualified(ROW['model']))
+        self.assertFalse(bool(self.v.records().get(ROW['model'])))
         self.v.refresh([ROW]); self.assertEqual(len(self.threads), 1)
         self.v.configure({'retry': ROW['model']}, [ROW])
         self.assertEqual(len(self.threads), 2)
@@ -116,7 +115,7 @@ class VerificationTests(unittest.TestCase):
         from src.runtime_binding import CODEX_CREDENTIAL
         self.enable(); self.finish()
         payload = {'model': ROW['model'], 'reasoning_effort': 'low'}
-        with patch('src.codex_runtime.codex_enabled', return_value=True), patch('src.codex_runtime._execute', return_value=(200, {})) as execute:
+        with patch.object(Models, '_cache', [ROW]), patch('src.codex_runtime.codex_enabled', return_value=True), patch('src.codex_runtime._execute', return_value=(200, {})) as execute:
             call_codex(CODEX_CREDENTIAL, payload)
             self.assertEqual(execute.call_args.args[0]['_verification_identity'], Models.discovery_identity())
         self.assertNotIn('_verification_identity', payload)
@@ -137,18 +136,18 @@ class VerificationTests(unittest.TestCase):
     def test_context_change_invalidates_and_automatically_rechecks(self):
         self.enable(); self.finish()
         with patch.object(V, 'context', return_value={**CTX, 'account': 'changed'}):
-            self.assertFalse(Models.qualified(ROW['model']))
+            self.assertFalse(bool(self.v.records().get(ROW['model'])))
             self.assertTrue(self.v.refresh([ROW])['active'])
         self.assertEqual(len(self.threads), 2)
         for key in ('binary', 'adapter'):
             with patch.object(V, 'context', return_value={**CTX, key: 'changed'}):
-                self.assertFalse(Models.qualified(ROW['model']))
+                self.assertFalse(bool(self.v.records().get(ROW['model'])))
 
     def test_account_change_before_probe_is_rejected(self):
         self.enable()
         with patch.object(V, 'context', return_value={**CTX, 'account': 'changed'}):
             self.finish().assert_not_called()
-        self.assertFalse(Models.qualified(ROW['model']))
+        self.assertFalse(bool(self.v.records().get(ROW['model'])))
 
     def test_text_only_and_unsupported_effort_do_not_run(self):
         rows = [{**ROW, 'input_modalities': ['text']}, {**ROW, 'model': 'ultra-only', 'efforts': []}]
@@ -162,7 +161,7 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(self.v.refresh([ROW])['models'][ROW['model']]['status'], 'INTERRUPTED')
         self.assertEqual(len(self.threads), 1)
         self.finish()
-        self.assertFalse(Models.qualified(ROW['model']), 'late result cannot grant an expired attempt')
+        self.assertFalse(bool(self.v.records().get(ROW['model'])), 'late result cannot grant an expired attempt')
 
     def test_corrupt_and_symlink_records_fail_closed(self):
         self.enable(); self.finish()
@@ -172,10 +171,10 @@ class VerificationTests(unittest.TestCase):
             data = json.loads(original)
             del data['records'][V.key_for(CTX, ROW['model'])][field]
             path.write_text(json.dumps(data))
-            self.assertFalse(Models.qualified(ROW['model']))
+            self.assertFalse(bool(self.v.records().get(ROW['model'])))
             self.assertTrue(Models.settings_entries(), 'malformed cached qualification cannot break builtin models')
         path.write_text('{bad')
-        self.assertFalse(Models.qualified(ROW['model']))
+        self.assertFalse(bool(self.v.records().get(ROW['model'])))
         with self.assertRaises(ValueError): self.v.refresh([ROW])
         from src.product_application import skill_handler
         class Base:
@@ -187,7 +186,8 @@ class VerificationTests(unittest.TestCase):
             handler.runtime_options()
         self.assertEqual(handler.receipt[0], 200)
         self.assertEqual(handler.receipt[1]['models'][0]['model_id'], 'gpt-6-luna')
-        self.assertFalse(handler.receipt[1]['verification']['available'])
+        self.assertNotIn('verification', handler.receipt[1])
+        self.assertIn(ROW['model'], [x['model_id'] for x in handler.receipt[1]['models']])
 
     def test_http_boundary_rejects_arbitrary_payloads(self):
         from src.product_application import skill_handler
@@ -200,7 +200,7 @@ class VerificationTests(unittest.TestCase):
             for payload in ({'enabled': True, 'consent': False}, {'model': ROW['model'], 'messages': ['private']}, []):
                 raw = json.dumps(payload).encode()
                 handler.headers = {'Content-Length': str(len(raw))}; handler.rfile = io.BytesIO(raw)
-                handler.do_POST(); self.assertEqual(handler.receipt[0], 400)
+                handler.do_POST(); self.assertEqual(handler.receipt[0], 410)
         self.assertEqual(self.threads, [])
 
 

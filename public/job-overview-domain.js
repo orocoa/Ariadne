@@ -100,7 +100,7 @@
       output.summaries.forEach((entry) => { if (!refs.has(entry.ref)) throw new Error("JOB_OVERVIEW_GROUNDING_INVALID"); text(entry.summary, 600); });
     } else {
       for (const insight of request.context.previous?.insights || []) insight.evidence_refs.forEach((ref) => refs.add(ref));
-      text(output?.summary);
+      text(output?.summary, request.phase === "DISCUSS" ? 64000 : 2400);
       if (!Array.isArray(output.insights) || output.insights.length > 8 || !Array.isArray(output.uncertainties) || output.uncertainties.length > 8) throw new Error("JOB_OVERVIEW_OUTPUT_INVALID");
       output.insights.forEach((entry) => { text(entry.text, 600); if (!Array.isArray(entry.evidence_refs) || !entry.evidence_refs.length || entry.evidence_refs.length > 8 || entry.evidence_refs.some((ref) => !refs.has(ref))) throw new Error("JOB_OVERVIEW_GROUNDING_INVALID"); });
       output.uncertainties.forEach((entry) => text(entry, 400));
@@ -140,7 +140,7 @@
       uncertainties: previous.uncertainties, covered_jobs: snapshot.records.length, refreshed_fragments: missing.length, reused_fragments: fragments.length - missing.length, calls, usage };
     await write(db, "job_overview_snapshots", overview); return { snapshot: { ...fresh, overview }, calls, usage, cached: false };
   }
-  function discussionContext(snapshot, message, turns) {
+  function discussionContext(snapshot, message, turns, { readHistory = false } = {}) {
     const complete = snapshot.records.length <= 60 && snapshot.records.reduce((sum, record) => sum + Context.bytes({ ref: record.ref, ...record.semantic }), 0) <= Contract.limits.evidence_bytes;
     const terms = Context.terms(message), ranked = complete ? snapshot.records : snapshot.records.map((record) => ({ ...record, score: terms.reduce((n, term) => n + (JSON.stringify(record.semantic).toLowerCase().includes(term) ? 1 : 0), 0) })).sort((a, b) => b.score - a.score || a.ref.localeCompare(b.ref));
     const evidence = []; let bytes = 0, truncated = 0;
@@ -151,7 +151,7 @@
     }
     const context = { scope: Contract.discussion_scope, evidence, overview: snapshot.overview ? { authority: snapshot.overview.authority, summary: snapshot.overview.summary, uncertainties: snapshot.overview.uncertainties, covered_jobs: snapshot.overview.covered_jobs } : null,
       coverage: { total_jobs: snapshot.records.length, included_jobs: evidence.length, omitted_jobs: snapshot.records.length - evidence.length, truncated_jobs: truncated, strategy: complete ? "COMPLETE_CURRENT_EVIDENCE" : "LEXICAL_WITH_BOUNDED_DETAIL", evidence_bytes: bytes },
-      history: Context.boundedHistory(turns.filter(entry => !(snapshot.candidate.personal_history_blockers || []).some(blocker => blocker.origin?.turn_id === entry.turn_id || blocker.human_quote && entry.created_at <= blocker.invalidated_at && entry.human_message?.includes(blocker.human_quote))).map((entry) => ({ ...entry, output: entry.output ? { ...entry.output, message: [entry.output.message, ...(entry.output.insights || []).map((item) => item.text), ...(entry.output.uncertainties || [])].join("\n") } : null })), 200000, { assistantCurrent: entry => entry.fingerprint === snapshot.fingerprint && entry.candidate_fingerprint === snapshot.candidate.aggregate_fingerprint && entry.prompt_version === Contract.prompt_version }) };
+      history: Context.boundedHistory(turns.filter(entry => !(snapshot.candidate.personal_history_blockers || []).some(blocker => blocker.origin?.turn_id === entry.turn_id || blocker.human_quote && entry.created_at <= blocker.invalidated_at && entry.human_message?.includes(blocker.human_quote))).map((entry) => ({ ...entry, output: entry.output ? { ...entry.output, message: [entry.output.message, ...(entry.output.insights || []).map((item) => item.text), ...(entry.output.uncertainties || [])].join("\n") } : null })), 200000, { readHistory, assistantCurrent: entry => entry.fingerprint === snapshot.fingerprint && entry.candidate_fingerprint === snapshot.candidate.aggregate_fingerprint && entry.prompt_version === Contract.prompt_version }) };
     const candidate = snapshot.candidate;
     if (!candidate) throw new Error("JOB_OVERVIEW_CANDIDATE_CONTEXT_REQUIRED");
     context.personal_context = Context.savedContext(candidate);
@@ -162,7 +162,7 @@
     } : null;
     // Reserve room for coverage/policy and leave the Job-only digest independent.
     if (Context.bytes(context.personal_understanding) > 4000) context.personal_understanding = null;
-    const budget = Math.max(0, Math.min(24000, Contract.limits.discussion_context_bytes - Context.bytes(context) - 1800));
+    const budget = Math.max(0, Contract.limits.discussion_context_bytes - Context.bytes(context) - 2000);
     const selected = Context.select(candidate, message, budget);
     context.candidate = clone(selected.provider_view);
     context.candidate_coverage = selected.context_coverage;
@@ -178,13 +178,17 @@
       // is optional; large collections retain the all-Job synthesis path.
       if (snapshot.overview?.runtime_identity !== Context.runtimeIdentity(options.runtime_snapshot)) snapshot = { ...snapshot, overview: null };
       const turns = (await getAll(db, "job_overview_turns")).sort((a, b) => a.created_at.localeCompare(b.created_at));
-      let context = discussionContext(snapshot, message, turns), refreshed = { calls: 0, usage: {} };
+      let context = discussionContext(snapshot, message, turns, { readHistory: options.runtime_snapshot.provider === "codex" }), refreshed = { calls: 0, usage: {} };
       if (context.coverage.omitted_jobs || context.coverage.truncated_jobs) {
         refreshed = await refresh(db, options); snapshot = refreshed.snapshot;
-        context = discussionContext(snapshot, message, turns);
+        context = discussionContext(snapshot, message, turns, { readHistory: options.runtime_snapshot.provider === "codex" });
       }
       options.onProgress?.(context.coverage.strategy === "COMPLETE_CURRENT_EVIDENCE" ? "正在结合个人资料与当前职位回应…" : "正在结合个人资料与全部职位概况回应…");
-      const request = { ...requestFor("DISCUSS", context, message, options.runtime_snapshot, options.consent), request_id: turn.turn_id }, result = await (options.call || callRuntime)(request), output = validateResult(result, request);
+      let request = { ...requestFor("DISCUSS", context, message, options.runtime_snapshot, options.consent), request_id: turn.turn_id };
+      globalThis.AriadneConversationTurnTransport?.watchSteering(request, async human => {
+        turn.human_message = human; await write(db, "job_overview_turns", turn, true);
+      });
+      const result = await (options.call || callRuntime)(request); request = globalThis.AriadneConversationTurnTransport?.effectiveRequest(request) || request; const output = validateResult(result, request);
       const fresh = await snapshotFromDatabase(db);
       if (fresh.fingerprint !== snapshot.fingerprint || fresh.candidate.aggregate_fingerprint !== snapshot.candidate.aggregate_fingerprint) throw new Error("JOB_OVERVIEW_CONTEXT_CHANGED");
       const references = new Map([...snapshot.records.map(record => [record.ref, { identity: record.identity, title: record.semantic.title, domain: "JOB" }]),
@@ -193,7 +197,7 @@
         candidate_sources: entry.evidence_refs.filter(ref => references.get(ref)?.domain === "CANDIDATE").map(ref => references.get(ref)) }));
       const resumePrepared = await ResumeSupport().prepareResult(db, request, result);
       const resumeMetadata = ResumeSupport().metadata(resumePrepared);
-      const completed = { ...turn, runtime_snapshot: clone(options.runtime_snapshot), status: "SUCCEEDED", fingerprint: snapshot.fingerprint, candidate_fingerprint: snapshot.candidate.aggregate_fingerprint, prompt_version: Contract.prompt_version, candidate_coverage: context.candidate_coverage, web_sources: clone(result.web_sources || []), output: { message: output.summary, insights, uncertainties: output.uncertainties, deliverable: Delivery.fromResult(result), ...(resumeMetadata ? { resume_task: resumeMetadata } : {}), web_search: Delivery.searchFromResult(result) }, context_coverage: context.coverage, context_bytes: Context.bytes(context), calls: refreshed.calls + 1 + (result.resume_task?.calls || 0) + (result.delivery_calls || 0), usage: result.usage || {}, refresh_usage: refreshed.usage };
+      const completed = { ...turn, runtime_snapshot: clone(options.runtime_snapshot), execution_receipt: result.execution_receipt || null, status: "SUCCEEDED", fingerprint: snapshot.fingerprint, candidate_fingerprint: snapshot.candidate.aggregate_fingerprint, prompt_version: Contract.prompt_version, candidate_coverage: context.candidate_coverage, web_sources: clone(result.web_sources || []), output: { message: output.summary, insights, uncertainties: output.uncertainties, deliverable: Delivery.fromResult(result), ...(resumeMetadata ? { resume_task: resumeMetadata } : {}), web_search: Delivery.searchFromResult(result) }, context_coverage: context.coverage, context_bytes: Context.bytes(context), calls: refreshed.calls + 1 + (result.resume_task?.calls || 0) + (result.delivery_calls || 0), usage: result.usage || {}, refresh_usage: refreshed.usage };
       {
         await new Promise((resolve, reject) => {
           const personalStores = Candidate.transactionStores(snapshot.candidate, db);
@@ -207,7 +211,7 @@
         if (resumePrepared) globalThis.dispatchEvent?.(new Event("ariadne-resume-saved"));
       }
       return completed;
-    } catch (error) { await write(db, "job_overview_turns", { ...turn, status: "FAILED", error_code: String(error.message).slice(0, 100) }, true); throw error; }
+    } catch (error) { await write(db, "job_overview_turns", { ...turn, status: "FAILED", failure_layer: error.failure_layer || null, diagnostics: error.diagnostics || null, error_code: String(error.message).slice(0, 100) }, true); throw error; }
   }
   return Object.freeze({ Contract, STORES, INPUT_STORES, same, fingerprint, text, getAll, write, buildSnapshot, snapshotFromDatabase, signature, runtimeSnapshot, requestFor, callRuntime, validateResult, batches, refresh, discussionContext, discuss });
 }));

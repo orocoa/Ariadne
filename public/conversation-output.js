@@ -468,7 +468,7 @@
       if (message.role !== "ASSISTANT" || !bubble || !message.deliverable && !message.web_search) return;
       const key = bubble.dataset.messageKey || message.message_id || message.id || `reply:${index}`;
       // Content and renderer version, rather than DOM identity, own the export.
-      const signature = JSON.stringify([VERSION, "render-v5-reviewed-columns", message.deliverable ?? null, message.web_search ?? null, message.resume_task ?? null]);
+      const signature = JSON.stringify([VERSION, "render-v6-web-sources", message.deliverable ?? null, message.web_search ?? null, message.resume_task ?? null]);
       used.add(key);
       let record = state.items.get(key);
       if (record?.signature === signature) {
@@ -484,14 +484,18 @@
         const area = doc.createElement("div"); area.className = "v1-reply-exports v1-web-search";
         try {
           const search = searchFromResult(message);
-          const label = doc.createElement("span"); label.className = "v1-reply-export-status";
-          label.textContent = search.sources.length ? "外部网页参考 · 不属于个人经历 · 未写入资料" : "已尝试搜索，未取得可用来源 · 未写入资料";
-          const links = doc.createElement("span"); links.className = "v1-reply-export-files";
-          for (const source of search.sources) {
-            const link = doc.createElement("a"); link.textContent = source.title; link.href = source.url;
-            link.target = "_blank"; link.rel = "noopener noreferrer"; links.append(link);
+          if (root.AriadneConversationActivity) {
+            area.append(root.AriadneConversationActivity.createSearch(doc, { sources: search.sources, status: "done" }).node);
+          } else {
+            const label = doc.createElement("span"); label.className = "v1-reply-export-status";
+            label.textContent = search.sources.length ? "外部网页参考 · 不属于个人经历 · 未写入资料" : "已尝试搜索，未取得可用来源 · 未写入资料";
+            const links = doc.createElement("span"); links.className = "v1-reply-export-files";
+            for (const source of search.sources) {
+              const link = doc.createElement("a"); link.textContent = source.title; link.href = source.url;
+              link.target = "_blank"; link.rel = "noopener noreferrer"; links.append(link);
+            }
+            area.append(label, links);
           }
-          area.append(label, links);
         } catch (_) { area.textContent = "搜索来源信息无效 · 请勿据此确认个人经历"; }
         record.nodes.push(area); bubble.append(area);
       }

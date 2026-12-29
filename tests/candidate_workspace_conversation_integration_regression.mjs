@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,71 +17,7 @@ const CandidateModel = require("../public/candidate-model-runtime-domain.js");
 const Review = require("../public/local-candidate-review-domain.js");
 const JobCandidateContext = require("../public/job-candidate-context-domain.js");
 
-function memoryDatabase() {
-  const specs = new Map(Truth.STORE_SPECS.map((spec) => [spec.name, spec]));
-  const records = new Map([...specs].map(([name]) => [name, new Map()]));
-  return {
-    records,
-    objectStoreNames: { contains: (name) => records.has(name) },
-    close() {},
-    transaction(storeNames) {
-      const names = Array.isArray(storeNames) ? storeNames : [storeNames];
-      const staged = new Map(names.map((name) => [name, new Map(records.get(name))]));
-      let completionQueued = false;
-      let aborted = false;
-      const tx = {
-        abort() {
-          if (aborted) return;
-          aborted = true;
-          queueMicrotask(() => tx.onabort?.());
-        },
-        objectStore(name) {
-          const spec = specs.get(name);
-          assert(spec, `unknown synthetic memory store ${name}`);
-          const values = staged.get(name);
-          const scheduleComplete = () => {
-            if (completionQueued) return;
-            completionQueued = true;
-            queueMicrotask(() => {
-              if (aborted) return;
-              names.forEach((storeName) => records.set(storeName, staged.get(storeName)));
-              tx.oncomplete?.();
-            });
-          };
-          return {
-            add(value) {
-              const key = value[spec.keyPath];
-              if (values.has(key)) throw new Error("ConstraintError");
-              values.set(key, structuredClone(value));
-              scheduleComplete();
-            },
-            put(value) { values.set(value[spec.keyPath], structuredClone(value)); scheduleComplete(); },
-            delete(key) { values.delete(key); scheduleComplete(); },
-            get(key) {
-              const request = {};
-              queueMicrotask(() => {
-                if (aborted) return;
-                request.result = values.has(key) ? structuredClone(values.get(key)) : undefined;
-                request.onsuccess?.();
-              });
-              return request;
-            },
-            getAll() {
-              const request = {};
-              queueMicrotask(() => {
-                if (aborted) return;
-                request.result = [...values.values()].map((value) => structuredClone(value));
-                request.onsuccess?.();
-              });
-              return request;
-            },
-          };
-        },
-      };
-      return tx;
-    },
-  };
-}
+const { memoryDatabase } = await import("./helpers/memory-truth-database.mjs");
 
 let sequence = 0;
 const idFactory = (prefix) => `${prefix}-synthetic-${++sequence}`;
@@ -183,6 +120,24 @@ const noPatches = (request, action, message, clarification = null) => runtimeRes
   patches: [],
   clarification,
 });
+
+// Live Codex responses include transport receipts after domain validation.
+// Exercise the browser boundary too; a backend-only success is insufficient.
+{
+  const captured = { ...snapshot(), provider: "codex", model: "gpt-6.1-sol", protocol: "CODEX_APP_SERVER",
+    execution_settings: { effective_settings: { reasoning_effort: "max" } } };
+  const execution = { execution_id: "metadata-turn", generation: "metadata-generation" };
+  const session = { conversation_id: "metadata-conversation" };
+  const result = { ...runtimeResult({ turn: execution, conversation: session, runtime_snapshot: captured }, {}),
+    provider: captured.provider, model: captured.model, protocol: captured.protocol,
+    execution_receipt: { model: captured.model, reasoning_effort: "max", session_resumed: true }, material_reads: ["card-1"] };
+  assert.equal(Integration.validateRuntimeResult(result, execution, session, captured), result);
+  for (const receipt of [null, { ...result.execution_receipt, model: "gpt-6-luna" }, { ...result.execution_receipt, reasoning_effort: "low" }, { ...result.execution_receipt, session_resumed: "yes" }]) {
+    assert.throws(() => Integration.validateRuntimeResult({ ...result, execution_receipt: receipt }, execution, session, captured));
+  }
+  assert.throws(() => Integration.validateRuntimeResult({ ...result, material_reads: [{}] }, execution, session, captured));
+  assert.throws(() => Integration.validateRuntimeResult({ ...result, arbitrary: true }, execution, session, captured));
+}
 
 const database = memoryDatabase();
 database.records.get("candidate_working_models").set(initialWorking.working_model_id, structuredClone(initialWorking));
@@ -556,11 +511,11 @@ assert.throws(() => Integration.verifiedAppliedAction({
 }, [receiptFor({ working_model: workInitial }, { target_item_id: "synthetic-work-role-card" }, { operation: "SET_ITEM_FIELD", field: "title", value: "Never Applied" })], workInitial, workInitial), (error) => error.code === "APPLICATION_RESULT_MISMATCH");
 
 // UI wiring evidence: List and Detail use one integration function and select focus at submit time.
-const pages = fs.readFileSync(path.join(root, "public", "v1-pages.js"), "utf8");
+const pages = readPageSource();
 // Reproduce the actual Detail owner: a confirmed legacy item absent from an existing same-source Working head.
 const detailOwner = pages.match(/  async function candidateWorkingModelForDetail\([\s\S]*?\n  \}/)?.[0];
 assert(detailOwner);
-const resolveDetailWorking = new Function("LocalCandidateReview", "Truth", "CandidateModel", `${detailOwner}; return candidateWorkingModelForDetail;`)(Review, Truth, CandidateModel);
+const resolveDetailWorking = new Function("CandidateCards", "Truth", "CandidateModel", `${detailOwner}; return candidateWorkingModelForDetail;`)(Review, Truth, CandidateModel);
 const legacyItem = { ...structuredClone(initialPayload.items[0]), item_id: "synthetic-legacy-material", title: "Confirmed synthetic material", review_status: "CONFIRMED", content_origin: "USER_CONFIRMED" };
 delete legacyItem.item_subtype;
 const legacyRevision = Truth.validateContextRevision({
@@ -573,6 +528,11 @@ const legacyRevision = Truth.validateContextRevision({
 const detailDb = memoryDatabase();
 detailDb.records.get("candidate_working_models").set(initialWorking.working_model_id, structuredClone(initialWorking));
 detailDb.records.get("candidate_context_revisions").set(legacyRevision.revision_id, structuredClone(legacyRevision));
+detailDb.records.get("context_proposals").set(initialWorking.proposal_ids[0], Truth.validateProposal({
+  contract_id: "ariadne-context-proposal-v1", proposal_id: initialWorking.proposal_ids[0], proposal_type: "CANDIDATE_CONTEXT", status: "ACCEPTED", created_at: legacyRevision.created_at,
+  source_document_ids: legacyRevision.provenance.source_document_ids, processing_run_id: initialWorking.processing_run_id, runtime_snapshot_id: initialWorking.runtime_snapshot_id,
+  payload: { items: [legacyItem] }, grounding_refs: legacyItem.grounding_refs.map(({grounding_ref_id,...ref})=>ref), warnings: [], uncertainties: [], authority: Truth.AUTHORITY.proposal,
+}));
 const materialWorking = await resolveDetailWorking(detailDb, initialWorking.source_document_id, legacyItem.item_id, legacyRevision);
 assert.equal(materialWorking.version, 2);
 assert.deepEqual(materialWorking.payload.items.slice(0, 2), initialWorking.payload.items);
@@ -610,18 +570,18 @@ assert.deepEqual(await restoreDetail(interruptedDb, detailSession.conversation_i
 const legacyPatch = { title: "Saved synthetic material", subtitle: legacyItem.subtitle, time: legacyItem.time, summary: legacyItem.summary, ownership: "User-confirmed boundary", facts: legacyItem.facts.map((fact) => fact.value) };
 const acceptedWorking = await CandidateModel.editedCandidateWorkingModel(materialWorking, legacyItem.item_id, legacyPatch, "2026-09-03T10:00:00Z", "USER_CONFIRMED");
 const acceptedItem = { ...legacyItem, ...legacyPatch, facts: acceptedWorking.payload.items.at(-1).facts };
-const legacySaved = await Review.persistUserEdit(detailDb, legacyRevision, legacyItem.item_id, acceptedItem, { working_model: acceptedWorking });
+const legacySaved = await Review.persistUserEdit(detailDb, legacyRevision, legacyItem.item_id, acceptedItem, { working_model: materialWorking });
 assert.equal(legacySaved.revision.version, 2);
 assert.equal((await resolveDetailWorking(detailDb, initialWorking.source_document_id, legacyItem.item_id, legacySaved.revision)).payload.items.at(-1).title, legacyPatch.title);
 assert.equal(detailDb.records.get("candidate_working_models").size, 3);
 const nextJobCandidateSnapshot = await JobCandidateContext.buildSnapshotFromDatabase(detailDb);
 assert(JSON.stringify(nextJobCandidateSnapshot.provider_view.confirmed).includes(legacyPatch.title));
-assert(JSON.stringify(nextJobCandidateSnapshot.provider_view.working).includes(legacyPatch.title));
+assert(!JSON.stringify(nextJobCandidateSnapshot.provider_view.working).includes(legacyPatch.title), "confirmed content is not duplicated as a draft");
 assert(!JSON.stringify(nextJobCandidateSnapshot.provider_view).includes(legacyItem.title), "new Job context must not see a stale legacy title");
 const savedCounts = [...detailDb.records].map(([name, rows]) => [name, rows.size]);
 await assert.rejects(Review.persistUserEdit(detailDb, legacyRevision, legacyItem.item_id, acceptedItem, { working_model: acceptedWorking }), /context_version_conflict|candidate_working_model_stale/);
 assert.deepEqual([...detailDb.records].map(([name, rows]) => [name, rows.size]), savedCounts, "conflicting Save must atomically preserve both Working and confirmed stores");
-await assert.rejects(Review.persistUserEdit(detailDb, legacySaved.revision, legacyItem.item_id, acceptedItem, { working_model: acceptedWorking }), /candidate_working_model_stale/);
+await assert.rejects(Review.persistUserEdit(detailDb, legacySaved.revision, legacyItem.item_id, acceptedItem, { working_model: materialWorking }), /candidate_working_model_stale/);
 assert.deepEqual([...detailDb.records].map(([name, rows]) => [name, rows.size]), savedCounts);
 await Integration.executeListTurn({
   database: detailDb, session: detailSession, focus: { type: "ITEM", item_id: legacyItem.item_id }, human_message: "What is the current synthetic title?", runtime_snapshot: snapshot(), id_factory: idFactory, now,
@@ -695,14 +655,14 @@ for (const hasLegacy of [false, true]) {
   const grid = { innerHTML: "" };
   const optionalDb = { objectStoreNames: { contains: () => hasLegacy }, close() {} };
   assert(libraryReader, "library and home share the authoritative collection reader");
-  const readLibrary = new Function("Demo", "localizedCandidateRecords", "Truth", "LocalCandidateReview", "byId", "personalGuideCardMarkup", "candidateCardMarkup", "window", "playPendingCardReturn", "libraryEditor", `${libraryReader}; ${libraryOwner}; return renderPersonalLibrary;`)(
+  const readLibrary = new Function("Demo", "localizedCandidateRecords", "Truth", "LocalCandidateReview", "CandidateCards", "byId", "personalGuideCardMarkup", "candidateCardMarkup", "window", "playPendingCardReturn", "libraryEditor", `let candidateLibraryRender = 0; ${libraryReader}; ${libraryOwner}; return renderPersonalLibrary;`)(
     { openDatabase: async () => optionalDb, DEMO_STORES: { candidates: "optional_legacy" } }, async x => x,
     { openDatabase: async () => optionalDb }, {
       getAll: async (_db, store) => {
         if (store === "optional_legacy") { assert(hasLegacy); return [{ title: "legacy retained" }]; }
         return store === "candidate_context_revisions" ? [{context_id:"synthetic",revision_id:"synthetic-v1",payload:{items:[{title:"confirmed retained"}]}}] : [];
       }, activeConfirmedRevisions: x => x,
-    }, () => grid, () => "guide", item => item.title, { requestAnimationFrame() {} }, () => {}, null);
+    }, { readConfirmed: async () => ({ revisions: [{context_id:"synthetic",revision_id:"synthetic-v1",payload:{items:[{title:"confirmed retained"}]}}], lifecycle: [] }) }, () => grid, () => "guide", item => item.title, { requestAnimationFrame() {} }, () => {}, null);
   await readLibrary();
   assert.match(grid.innerHTML, /confirmed retained/);
   assert.equal(grid.innerHTML.includes("legacy retained"), hasLegacy);

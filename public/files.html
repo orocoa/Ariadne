@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Ariadne</title></head><body>
+<a href="/personal-information.html">返回个人资料</a>
+<script>
+const back = new URLSearchParams(location.search).get("return");
+location.replace(back && /^\/(?:job-detail|job-overview|personal-understanding|personal-information|jd|workspace)\.html(?:\?[^#]*)?$/.test(back) ? back : "/personal-information.html");
+</script></body></html>

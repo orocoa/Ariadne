@@ -5,38 +5,54 @@
     || (typeof module === "object" && module.exports ? require("../data/job_intelligence_contract_v1.json") : null);
   const memory = root.AriadnePersonalMemory || (typeof module === "object" && module.exports ? require("./personal-memory-domain.js") : null);
   const personalContract = root.AriadnePersonalUnderstandingContract || (typeof module === "object" && module.exports ? require("../data/personal_understanding_contract_v1.json") : null);
-  const api = factory(manifest, memory, personalContract);
+  const state = root.AriadneCandidateState || (typeof module === "object" && module.exports ? require("./candidate-state-domain.js") : null);
+  const records = root.AriadneCurrentRecords || (typeof module === "object" && module.exports ? require("./current-records-repository.js") : null);
+  const api = factory(manifest, memory, personalContract, state, records);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AriadneJobCandidateContext = api;
-}(typeof globalThis !== "undefined" ? globalThis : this, function createJobCandidateContext(Manifest, Memory, PersonalContract) {
+}(typeof globalThis !== "undefined" ? globalThis : this, function createJobCandidateContext(Manifest, Memory, PersonalContract, State, Records) {
   if (!Manifest) throw new Error("job_candidate_context_manifest_required");
 
   const SNAPSHOT_CONTRACT = Manifest.candidate_snapshot_version;
   const DELTA_CONTRACT = Manifest.candidate_delta_version;
   const READ_STORES = ["candidate_context_revisions", "candidate_context_lifecycle", "candidate_working_models", "candidate_workspace_acceptances", "career_entities", "career_evidence", "source_documents", "personal_memory_revisions"];
   const readsets = new WeakMap();
-  function metadata(value) {
-    if (Array.isArray(value)) return value.map(metadata);
-    if (isObject(value)) return Object.fromEntries(Object.entries(value).filter(([, entry]) => !(typeof Blob !== "undefined" && entry instanceof Blob) && entry?.$blob !== "file").map(([key, entry]) => [key, metadata(entry)]));
-    return value;
-  }
   function transactionStores(snapshot, database) { return READ_STORES.filter(name => database.objectStoreNames.contains(name)); }
+  function projectEvidence(records) {
+    const state = State.project(records);
+    const heads = Memory?.latest(records.personal_memory_revisions || []) || [];
+    const memories = Memory ? Memory.active(heads).map(Memory.validateRevision) : [];
+    const memoryHeads = heads.map(({ memory_id, revision_id, version, status }) => ({ memory_id, revision_id, version, status }))
+      .sort((a, b) => a.memory_id.localeCompare(b.memory_id));
+    return { state, heads, memories, memoryHeads,
+      confirmed: projectConfirmed(records, state.confirmed, memories), working: projectWorking(state.pending) };
+  }
+  function observation(records, evidence = projectEvidence(records)) {
+    const sources = new Map((records.source_documents || []).map(source => [source.source_document_id, source]));
+    const content = [...evidence.confirmed, ...evidence.working].map(entry => ({
+      identity: entry.identity, semantic: entry.semantic, authority: entry.authority,
+      sources: entry.source_ids.map(id => ({ id, hash: sources.get(id)?.content_hash || null, availability: sourceAvailability(id, sources) })).sort((a, b) => a.id.localeCompare(b.id)),
+    })).sort((a, b) => a.identity.localeCompare(b.identity));
+    return { content, memory_heads: evidence.memoryHeads };
+  }
   function assertSnapshotInto(tx, snapshot, stores = READ_STORES, { added_sources = [] } = {}) {
     const expected = readsets.get(snapshot);
     if (!expected) return Promise.reject(new CandidateSnapshotError("PERSONAL_CONTEXT_GUARD_REQUIRED"));
     return new Promise((resolve, reject) => {
-      const names = stores;
-      let remaining = names.length;
-      const abort = () => { const error = new CandidateSnapshotError("PERSONAL_CONTEXT_CHANGED"); reject(error); try { tx.abort(); } catch (_) {} };
+      let remaining = stores.length;
+      const records = {};
+      const abort = () => { reject(new CandidateSnapshotError("PERSONAL_CONTEXT_CHANGED")); try { tx.abort(); } catch (_) {} };
       if (!remaining) return resolve(true);
-      for (const name of names) {
+      for (const name of stores) {
         const store = tx.objectStore(name), read = name === "source_documents" && store.getAllMetadata ? store.getAllMetadata() : store.getAll();
         read.onerror = abort;
         read.onsuccess = () => {
-          const accepted = name === "source_documents" ? [...(expected[name] || []), ...added_sources.filter(source => !(expected[name] || []).some(prior => prior.source_document_id === source.source_document_id)).map(metadata)] : expected[name] || [];
-          const order = entries => [...entries].sort((a, b) => JSON.stringify(canonical(a)).localeCompare(JSON.stringify(canonical(b))));
-          if (JSON.stringify(canonical(order(metadata(read.result || [])))) !== JSON.stringify(canonical(order(accepted)))) return abort();
-          if (--remaining === 0) resolve(true);
+          records[name] = read.result || [];
+          if (--remaining) return;
+          try {
+            if (!State.same(expected, observation(records))) return abort();
+            resolve(true);
+          } catch { abort(); }
         };
       }
     });
@@ -46,13 +62,8 @@
     constructor(code) { super(code); this.name = "CandidateSnapshotError"; this.code = code; }
   }
 
-  function isObject(value) { return Boolean(value) && typeof value === "object" && !Array.isArray(value); }
   function clone(value) { return structuredClone(value); }
-  function canonical(value) {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
-    return value;
-  }
+  const canonical = State.canonical, latestBy = State.latestBy, semanticItem = State.semanticItem;
 
   async function fingerprint(value) {
     const bytes = new TextEncoder().encode(JSON.stringify(canonical(value)));
@@ -60,67 +71,22 @@
     return `sha256:${[...new Uint8Array(digest)].map((entry) => entry.toString(16).padStart(2, "0")).join("")}`;
   }
 
-  function latestBy(records, keyFor, versionFor = (entry) => Number(entry.version || 0)) {
-    const heads = new Map();
-    (records || []).forEach((entry) => {
-      const key = keyFor(entry);
-      if (!key) return;
-      const current = heads.get(key);
-      if (!current || versionFor(entry) > versionFor(current)) heads.set(key, entry);
-    });
-    return [...heads.values()];
-  }
-
   function sourceAvailability(sourceId, sourceDocuments) {
-    const source = (sourceDocuments || []).find((entry) => entry?.source_document_id === sourceId && entry?.contract_id === "ariadne-source-document-v1");
+    const source = sourceDocuments instanceof Map ? sourceDocuments.get(sourceId)
+      : (sourceDocuments || []).find((entry) => entry?.source_document_id === sourceId && entry?.contract_id === "ariadne-source-document-v1");
     if (!source) return "SOURCE_UNAVAILABLE";
     if (source.local_reference) return "ORIGINAL_AVAILABLE";
     return source.content_hash ? "SOURCE_REFERENCE_ONLY" : "LEGACY_PROVENANCE_UNKNOWN";
   }
 
-  function semanticItem(item) {
-    return {
-      item_type: item.item_type || item.entity_type || item.evidence_type || "OTHER",
-      item_subtype: item.item_subtype || item.entity_type || null,
-      category: item.category || null,
-      title: item.title || item.data?.position || item.data?.name || item.data?.institution || item.claim || "未命名候选信息",
-      subtitle: item.subtitle || item.data?.name || item.data?.organization || item.data?.studyType || null,
-      time: item.time || item.data?.rawDate || item.data?.timeframe || null,
-      summary: item.summary || item.description || item.claim || item.data?.summary || null,
-      ownership: item.ownership || null,
-      facts: (item.facts || []).filter(isObject).map((fact) => ({ label: fact.label || "信息", value: fact.value || "" })).filter((fact) => fact.value),
-      uncertainties: (item.uncertainties || []).filter(isObject).map((entry) => ({ question: entry.question || entry.code || "待确认", affects: entry.affects || null, status: entry.status || "OPEN" })),
-    };
-  }
+  function confirmedRecords(input) { return projectEvidence(input).confirmed; }
+  function workingRecords(input) { return projectWorking(State.project(input).pending); }
 
-  function lifecycleRemovedKeys(records) {
-    return new Set((records || []).filter((entry) => entry?.state === "REMOVED" && entry?.authority === "AUTHORITATIVE_USER_DECISION").map((entry) => `${entry.context_id}|${entry.item_id}`));
-  }
-
-  function removedWorkingItemKeys(input) {
-    const removed = lifecycleRemovedKeys(input.candidate_context_lifecycle);
-    const keys = new Set();
-    // Lifecycle decisions address confirmed contexts. Resolve their source/item
-    // identities through retained revisions, never through titles or item ID alone.
-    (input.candidate_context_revisions || []).filter((revision) => revision?.context_type === "CANDIDATE" && revision?.authority === "AUTHORITATIVE_CONFIRMED_CONTEXT").forEach((revision) => {
-      (revision.payload?.items || []).forEach((item) => {
-        if (!item?.item_id || !removed.has(`${revision.context_id}|${item.item_id}`)) return;
-        (revision.provenance?.source_document_ids || []).forEach((sourceId) => keys.add(`${sourceId}|${item.item_id}`));
-      });
-    });
-    return keys;
-  }
-
-  function confirmedRecords(input) {
-    const revisions = latestBy(
-      (input.candidate_context_revisions || []).filter((entry) => entry?.context_type === "CANDIDATE" && entry?.authority === "AUTHORITATIVE_CONFIRMED_CONTEXT"),
-      (entry) => entry.context_id,
-    );
-    const removed = lifecycleRemovedKeys(input.candidate_context_lifecycle);
+  function projectConfirmed(input, revisions, activeMemories) {
     const canonicalRecords = [];
     revisions.forEach((revision) => {
       (revision.payload?.items || []).forEach((item) => {
-        if (!item?.item_id || removed.has(`${revision.context_id}|${item.item_id}`)) return;
+        if (!item?.item_id) return;
         const itemSourceIds = [...new Set((item.grounding_refs || []).map((ref) => ref?.source_document_id).filter(Boolean))];
         canonicalRecords.push({
           identity: `canonical:${revision.context_id}:${item.item_id}`,
@@ -152,8 +118,7 @@
     }));
     const base = [...canonicalRecords, ...legacyEntities, ...legacyEvidence];
     if ((input.personal_memory_revisions || []).length && !Memory) throw new CandidateSnapshotError("personal_memory_dependency_required");
-    const memories = Memory ? Memory.active(input.personal_memory_revisions, [...base, ...workingRecords(input)]).map((raw) => {
-      const entry = Memory.validateRevision(raw);
+    const memories = activeMemories.map(entry => {
       return {
         identity: `memory:${entry.memory_id}`, identity_stability: "CANONICAL", authority: "CONFIRMED", source_ids: [],
         semantic: { ...semanticItem({ item_type: "PERSONAL_MEMORY", item_subtype: entry.kind, title: entry.text, summary: entry.text }),
@@ -161,31 +126,19 @@
         related_identities: entry.related_identities,
         lineage: { memory_id: entry.memory_id, revision_id: entry.revision_id, version: entry.version },
       };
-    }) : [];
+    });
     return [...base, ...memories];
   }
 
-  function workingRecords(input) {
-    const accepted = new Set((input.candidate_workspace_acceptances || []).map((entry) => `${entry.working_model_id}|${entry.working_model_fingerprint}`));
-    const heads = latestBy(input.candidate_working_models || [], (entry) => entry.source_document_id);
-    const removed = removedWorkingItemKeys(input);
-    return heads.flatMap((working) => {
-      if (accepted.has(`${working.working_model_id}|${working.fingerprint}`)) return [];
-      return (working.payload?.items || []).filter((item) => isObject(item) && !removed.has(`${working.source_document_id}|${item.item_id}`)).map((item) => ({
-        identity: `working:${working.source_document_id}:${item.item_id || "unstable"}`,
-        item_id: item.item_id || null,
-        identity_stability: item.item_id ? "WORKING_LINEAGE_SCOPED" : "UNSTABLE",
-        semantic: semanticItem(item),
-        authority: "NON_AUTHORITATIVE",
-        source_ids: [working.source_document_id],
-        lineage: {
-          working_model_id: working.working_model_id,
-          previous_working_model_id: working.previous_working_model_id,
-          version: working.version,
-          fingerprint: working.fingerprint,
-        },
-      }));
-    });
+  function projectWorking(pending) {
+    return pending.map(({ model: working, item }) => ({
+      identity: `working:${working.source_document_id}:${item.item_id || "unstable"}`,
+      item_id: item.item_id || null,
+      identity_stability: item.item_id ? "WORKING_LINEAGE_SCOPED" : "UNSTABLE",
+      semantic: semanticItem(item), authority: "NON_AUTHORITATIVE", source_ids: [working.source_document_id],
+      lineage: { working_model_id: working.working_model_id, previous_working_model_id: working.previous_working_model_id,
+        version: working.version, fingerprint: working.fingerprint },
+    }));
   }
 
   async function withHashes(records, sourceDocuments) {
@@ -221,28 +174,48 @@
     })).sort((left, right) => left.identity.localeCompare(right.identity));
   }
 
+  // Removing the last unconfirmed card produces an empty successor, without
+  // a confirmed revision or lifecycle row. An empty initial model is invalid.
+  function emptyWorkingSuccessor(model) {
+    return model.contract_id === "ariadne-candidate-working-model-v1" && model.authority === "NON_AUTHORITATIVE_WORKING_MODEL"
+      && model.version > 1 && model.previous_working_model_id && model.working_model_id
+      && model.payload?.contract_id === "ariadne-candidate-working-payload-v1"
+      && Array.isArray(model.payload.items) && !model.payload.items.length;
+  }
+
   async function buildSnapshot(input) {
-    const sourceDocuments = input.source_documents || [];
-    const confirmed = (await withHashes(confirmedRecords(input), sourceDocuments)).sort((left, right) => left.identity.localeCompare(right.identity));
-    const working = (await withHashes(workingRecords(input), sourceDocuments)).sort((left, right) => left.identity.localeCompare(right.identity));
+    const sourceDocuments = new Map();
+    for (const entry of input.source_documents || []) {
+      if (entry?.contract_id === "ariadne-source-document-v1" && !sourceDocuments.has(entry.source_document_id)) sourceDocuments.set(entry.source_document_id, entry);
+    }
+    // Capture the exact semantic inputs before the first asynchronous digest.
+    // The write guard needs no original files, past revisions or private blobs.
+    const evidence = projectEvidence(input);
+    const observed = clone(observation(input, evidence));
+    const [confirmed, working] = await Promise.all([evidence.confirmed, evidence.working].map(async entries =>
+      (await withHashes(entries, sourceDocuments)).sort((left, right) => left.identity.localeCompare(right.identity))));
     const confirmedManifest = manifestEntries(confirmed);
     const workingManifest = manifestEntries(working);
-    const confirmedFingerprint = await fingerprint(confirmedManifest);
-    const workingFingerprint = await fingerprint(workingManifest);
+    // Bookkeeping revisions do not change the material shown to the model.
+    // Full lineage remains in manifests for audit and optimistic writes.
+    const contentManifest = entries => entries.map(({ lineage, ...entry }) => entry);
+    const confirmedFingerprint = await fingerprint(contentManifest(confirmedManifest));
+    const workingFingerprint = await fingerprint(contentManifest(workingManifest));
     // A save/replace/retract cycle can return to the same active evidence.
     // Keep a memory version marker so old chats and portraits cannot become
     // current again merely because that visible set happens to match.
-    const memoryHeads = (Memory?.latest(input.personal_memory_revisions || []) || []).map((entry) => ({ memory_id: entry.memory_id, revision_id: entry.revision_id, version: entry.version, status: entry.status })).sort((a, b) => a.memory_id.localeCompare(b.memory_id));
+    const { memoryHeads } = evidence;
     const aggregateFingerprint = await fingerprint({ confirmed: confirmedFingerprint, working: workingFingerprint, include_working: true, ...(memoryHeads.length ? { memory_heads: memoryHeads } : {}) });
     const eligibleRecordCount = (input.candidate_context_revisions || []).filter((entry) => entry?.context_type === "CANDIDATE" && entry?.authority === "AUTHORITATIVE_CONFIRMED_CONTEXT").length
-      + (input.candidate_working_models || []).length
+      + evidence.state.workingHeads.filter(model => !emptyWorkingSuccessor(model)).length
+      + (input.candidate_working_models || []).filter(model => !model?.source_document_id).length
       + (input.career_entities || []).filter((entry) => entry?.review_status === "confirmed").length
       + (input.career_evidence || []).filter((entry) => ["confirmed", "derived_from_confirmed_entities"].includes(entry?.review_status) || entry?.authority === "HUMAN_CONFIRMED").length;
     if (eligibleRecordCount > 0 && confirmed.length + working.length === 0) {
-      const beforeRemoval = { ...input, candidate_context_lifecycle: [] };
+      const beforeRemoval = projectEvidence({ ...input, candidate_context_lifecycle: [] });
       // A deliberate removal is a valid empty profile. Retain the wiring guard
       // when eligible records cannot produce context even before removals.
-      if (confirmedRecords(beforeRemoval).length + workingRecords(beforeRemoval).length === 0) throw new CandidateSnapshotError("CANDIDATE_CONTEXT_WIRING_EMPTY");
+      if (beforeRemoval.confirmed.length + beforeRemoval.working.length === 0) throw new CandidateSnapshotError("CANDIDATE_CONTEXT_WIRING_EMPTY");
     }
     const providerConfirmed = providerItems(confirmed, "confirmed-candidate");
     const providerWorking = providerItems(working, "working-candidate");
@@ -259,8 +232,7 @@
       evidence_count: providerRecords.filter((entry) => (entry.facts || []).length || String(entry.summary || "").trim()).length,
     });
     const evidenceByIdentity = new Map([...confirmed, ...working].map((entry, index) => [entry.identity, { item_id: entry.item_id || null, manifest: manifestEntries([entry])[0], content: providerRecords[index] }]));
-    const savedMemories = await Promise.all((Memory ? Memory.active(input.personal_memory_revisions, [...confirmed, ...working].filter(entry => !entry.identity.startsWith("memory:"))) : []).map(async raw => {
-      const entry = Memory.validateRevision(raw);
+    const savedMemories = await Promise.all(evidence.memories.map(async entry => {
       const ref = refByIdentity.get(`memory:${entry.memory_id}`), related = entry.related_identities.map(identity => evidenceByIdentity.get(identity)).filter(Boolean);
       const body = { kind: entry.kind, text: entry.text, version: entry.version,
         revision_token: evidenceByIdentity.get(`memory:${entry.memory_id}`).content.memory_revision_token,
@@ -268,15 +240,10 @@
       return { ref, ...body, version_token: (await fingerprint(body)).slice(7), related };
     }));
     const activeMemoryIds = new Set(confirmed.filter(entry => entry.identity.startsWith("memory:")).map(entry => entry.lineage.revision_id));
-    const memoryHeadsById = new Map((Memory?.latest(input.personal_memory_revisions || []) || []).map(entry => [entry.memory_id, entry]));
-    const compilationTime = new Date().toISOString();
+    const memoryHeadsById = new Map(evidence.heads.map(entry => [entry.memory_id, entry]));
     const historyBlockers = (input.personal_memory_revisions || []).filter(entry => entry.authority === Memory?.REVISION_AUTHORITY && !activeMemoryIds.has(entry.revision_id)).map(entry => ({
       human_quote: entry.human_quote || null, origin: clone(entry.origin || {}),
-      // A still-ACTIVE memory can lose its evidence after Save. Its original
-      // Save time is not the invalidation time; exclude all older copies at
-      // this compile boundary, while the current Human turn stays separate.
-      invalidated_at: memoryHeadsById.get(entry.memory_id)?.revision_id === entry.revision_id && entry.status === "ACTIVE"
-        ? compilationTime : memoryHeadsById.get(entry.memory_id)?.created_at || entry.created_at,
+      invalidated_at: memoryHeadsById.get(entry.memory_id)?.created_at || entry.created_at,
     }));
     const snapshot = Object.freeze({
       contract_id: SNAPSHOT_CONTRACT,
@@ -297,7 +264,7 @@
       }),
       uncertainties: [...confirmed, ...working].flatMap((entry) => entry.semantic.uncertainties.map((uncertainty) => ({ authority: entry.authority, ...uncertainty }))),
     });
-    readsets.set(snapshot, Object.fromEntries(READ_STORES.map(name => [name, clone(metadata(input[name] || []))])));
+    readsets.set(snapshot, observed);
     return snapshot;
   }
 
@@ -379,20 +346,11 @@
     });
   }
 
-  async function getAll(database, storeName) {
-    if (!database.objectStoreNames.contains(storeName)) return [];
-    if (storeName === "source_documents" && database.getAllMetadata) return database.getAllMetadata(storeName);
-    return new Promise((resolve, reject) => {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error || new CandidateSnapshotError("candidate_context_read_failed"));
-    });
-  }
-
   async function buildSnapshotFromDatabase(database) {
     const names = [...READ_STORES, "personal_understanding_snapshots"];
-    const values = await Promise.all(names.map((name) => getAll(database, name)));
-    const records = Object.fromEntries(names.map((name, index) => [name, values[index]]));
+    // Retired Human quotes are needed to prevent withdrawn/replaced memory
+    // from returning through old chat messages. Card bodies use current heads.
+    const records = await Records.read(database, names, {}, { history: ["personal_memory_revisions"] });
     const snapshot = await buildSnapshot(records);
     const understanding = records.personal_understanding_snapshots.filter((entry) => entry.authority === "NON_AUTHORITATIVE_PERSONAL_UNDERSTANDING" && PersonalContract && entry.prompt_version === PersonalContract.prompt_version && entry.source_fingerprint === snapshot.aggregate_fingerprint)
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] || null;
@@ -410,7 +368,7 @@
 
   return Object.freeze({
     SNAPSHOT_CONTRACT, DELTA_CONTRACT, READ_STORES, transactionStores, assertSnapshotInto, CandidateSnapshotError, canonical, fingerprint, latestBy,
-    sourceAvailability, semanticItem, confirmedRecords, workingRecords, buildSnapshot, candidateDelta,
+    sourceAvailability, semanticItem, confirmedRecords, workingRecords, projectEvidence, buildSnapshot, candidateDelta,
     buildSnapshotFromDatabase, observationsMatch,
   });
 }));

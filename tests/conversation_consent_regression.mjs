@@ -7,7 +7,7 @@ const Gate=require('../public/runtime-capability-gate.js');
 require('../public/runtime-capabilities.js');
 const UI=require('../public/conversation-ui-domain.js');
 const data=new Map(), storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
-globalThis.localStorage=storage;globalThis.sessionStorage=storage;
+globalThis.localStorage=storage;globalThis.sessionStorage=storage;storage.setItem("ariadne-content-workspace-v1","a".repeat(32));
 const sol={mode:'model',provider:'codex',model:'gpt-5.6-sol'};
 storage.setItem(Gate.CURRENT_RUNTIME_STORAGE_KEY,JSON.stringify(sol));
 let dialogs=0;globalThis.confirm=()=>{dialogs++;return true;};
@@ -26,7 +26,7 @@ function checkbox() {
     choose(value){this.checked=value;events.get('change')?.forEach(fn=>fn());}};
 }
 for(const operation of ['personal_understanding','job_overview']) {
-  const box=checkbox();Selection.bindTransferConsent(operation,box);
+  const box=checkbox();Selection.bindTransferConsent(operation,box);box.choose(false);
   const snapshot=Selection.resolve(operation,operation);
   // A previous generic approval cannot override an unchecked page checkbox.
   storage.setItem(`ariadne-model-consent:${operation}`,JSON.stringify([Settings.identity(snapshot),snapshot.execution_settings.selection_revision]));
@@ -48,15 +48,14 @@ for(const operation of ['personal_understanding','job_overview']) {
   await Selection.update({scope:operation,runtime:next,expectedRevision:Selection.version()});
   await assert.rejects(Selection.beforeDispatch(snapshot,operation),/RUNTIME_SELECTION_CHANGED/);
   const changed=Selection.resolve(operation,operation);
-  await assert.rejects(Selection.beforeDispatch(changed,operation),/RUNTIME_CONSENT_REQUIRED/);
-  box.choose(true);await Selection.beforeDispatch(changed,operation);assert.equal(dialogs,0);
+  await Selection.beforeDispatch(changed,operation);assert.equal(box.checked,true,"same recipient/settings change retains workspace consent");assert.equal(dialogs,0);
   const reopened=checkbox();Selection.bindTransferConsent(operation,reopened);
-  assert.equal(reopened.checked,true,'same browser and exact recipient/settings remember prior acceptance');
+  assert.equal(reopened.checked,true,'same workspace and recipient remember prior acceptance');
   await Selection.beforeDispatch(changed,operation);
   const back={...sol,execution_settings:Settings.envelope(sol,snapshot.execution_settings.effective_settings)};
   await Selection.update({scope:operation,runtime:back,expectedRevision:Selection.version()});
   Selection.syncTransferConsent(operation,reopened);
-  assert.equal(reopened.checked,true,'returning to a previously accepted exact recipient/settings restores consent');
+  assert.equal(reopened.checked,true,'model return preserves workspace recipient consent');
   await Selection.beforeDispatch(Selection.resolve(operation,operation),operation);
   reopened.choose(false);
   const revoked=checkbox();Selection.bindTransferConsent(operation,revoked);
@@ -65,7 +64,7 @@ for(const operation of ['personal_understanding','job_overview']) {
 }
 // Other conversation surfaces without a transfer checkbox keep their disclosure.
 await Selection.beforeDispatch(Selection.resolve('candidate_conversation','candidate-test'),'candidate_conversation');
-assert.equal(dialogs,1);
+assert.equal(dialogs,0,"other conversation scopes reuse this workspace receipt");
 storage.setItem(Gate.CURRENT_RUNTIME_STORAGE_KEY,JSON.stringify({mode:'local'}));
 assert.throws(()=>Selection.assertCurrent({...sol,execution_settings:Settings.envelope(sol,{},'old','personal_understanding')},'personal_understanding'));
 console.log('checkbox feedback, persisted exact-recipient consent, no duplicate dialog, revocation, batches, stale model and fallback PASS');
@@ -74,6 +73,7 @@ storage.setItem(Gate.CURRENT_RUNTIME_STORAGE_KEY,JSON.stringify(sol));
 const overviewRuntime=Selection.resolve('job_overview','job_overview');
 const oldConsent=JSON.stringify(['conversation-context-and-cost-v1',Settings.identity(overviewRuntime)]);
 storage.setItem(Selection.TRANSFER_CONSENT_KEY,JSON.stringify({'job_overview:job_overview':[oldConsent]}));
+storage.setItem(Selection.CONVERSATION_CONSENT_KEY,"{}");
 const expanded=checkbox();Selection.bindTransferConsent('job_overview',expanded);
 assert.equal(expanded.checked,false);
 await assert.rejects(Selection.beforeDispatch(overviewRuntime,'job_overview'),/RUNTIME_CONSENT_REQUIRED/);

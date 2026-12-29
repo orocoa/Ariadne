@@ -1,3 +1,4 @@
+import { readPageSource } from './helpers/page-source.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
 const ProductShell = require("../public/product-shell-domain.js");
 const SourceInput = require("../public/source-input-domain.js");
-const pages = read("public/v1-pages.js");
+const pages = readPageSource();
 const candidateDetail = read("public/candidate-detail.html");
 const jobDetail = read("public/job-detail.html");
 const candidateImport = read("public/personal-import.html");
@@ -25,7 +26,7 @@ assert.doesNotMatch(detailTurn, /JobConversation|JobContext|job-patch/);
 
 assert.match(pages, /function candidateDetailChangeProjection\(confirmedItem, workingItem\)/);
 assert.match(pages, /这是非权威 Working 修改；确认保存前/);
-assert.match(pages, /persistCandidateWorkspaceAcceptance\(database, activeCandidateWorkingModel\)/);
+assert.match(pages, /CandidateCards\.saveCard\(database/);
 assert.match(pages, /Working 修改已由你确认并保存/);
 assert.match(pages, /已暂不保存这版 Working 修改；个人资料中的已确认版本没有变化/);
 assert.doesNotMatch(candidateDetail, /只讨论当前材料/);

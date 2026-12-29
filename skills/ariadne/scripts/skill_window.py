@@ -22,6 +22,11 @@ def open_window(runtime, port, state):
     source = runtime / "scripts/desktop_macos.swift"
     launch = {"python": sys.executable, "launcher": str(Path(__file__).with_name("ariadne.py")),
               "home": str(state), "port": str(port)}
+    bundle_identifier = "com.kai-nex.ariadne.skill"
+    default_state = Path.home() / "Library/Application Support/Ariadne Skill"
+    if state != default_state.resolve() or port != 8766:
+        scope = hashlib.sha256(f"{state}:{port}".encode()).hexdigest()[:12]
+        bundle_identifier += ".workspace-" + scope
     # Only tool/account-directory paths, never credentials or the full environment.
     for key in ("PATH", "CODEX_HOME", "ARIADNE_CODEX_BINARY"):
         if key in os.environ:
@@ -53,7 +58,7 @@ def open_window(runtime, port, state):
             for icon in icons:
                 shutil.copyfile(icon, resources / icon.name)
             (stage / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleExecutable": "Ariadne", "CFBundleIdentifier": "com.kai-nex.ariadne.skill",
+                "CFBundleExecutable": "Ariadne", "CFBundleIdentifier": bundle_identifier,
                 "CFBundleName": "Ariadne Skill", "CFBundleDisplayName": "Ariadne · 衡",
                 "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
                 "CFBundleIconFile": "Ariadne.icns", "CFBundleIconName": "Ariadne",
@@ -73,8 +78,8 @@ def open_window(runtime, port, state):
     # Launch through macOS so the window is registered as its own application.
     # The native process owns the service pipe; closing/crashing it ends the service.
     print(json.dumps({"status": "opening_window", "application": str(app),
-                      "bundle_identifier": "com.kai-nex.ariadne.skill", "port": port}), flush=True)
-    return subprocess.call(["/usr/bin/open", "-W", "-n", str(app), "--args", sys.executable,
+                      "bundle_identifier": bundle_identifier, "port": port}), flush=True)
+    return subprocess.call(["/usr/bin/open", "-W", str(app), "--args", sys.executable,
                             str(Path(__file__).with_name("ariadne.py")), str(state), str(port)])
 
 
