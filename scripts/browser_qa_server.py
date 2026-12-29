@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["ARIADNE_CODEX_ENABLED"] = "0"
 os.environ["ARIADNE_WORKSPACE_ROOT"] = tempfile.mkdtemp(prefix="ariadne-browser-qa-")
-from app import JobRadarHandler, ThreadingHTTPServer
+from app import JobRadarHandler, ThreadingHTTPServer as BrowserQAServer
 
 
 class Handler(JobRadarHandler):
@@ -36,13 +36,6 @@ class Handler(JobRadarHandler):
 
     def log_message(self, *_):
         pass
-
-
-class BrowserQAServer(ThreadingHTTPServer):
-    # Chromium can request many fixture scripts at once. The stdlib backlog
-    # of five produces intermittent connection resets on the local QA host.
-    # This only configures the disposable test server, not the product server.
-    request_queue_size = 64
 
 
 if __name__ == "__main__":

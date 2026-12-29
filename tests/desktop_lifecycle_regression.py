@@ -1,4 +1,5 @@
 """Native lifecycle contract, using only isolated synthetic services and data."""
+from contextlib import ExitStack
 import importlib.util
 import json
 import os
@@ -22,6 +23,39 @@ from src.loopback_server import LoopbackHTTPServer
 spec = importlib.util.spec_from_file_location('local_package', ROOT / 'scripts/local_package.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+
+
+class LoopbackTests(unittest.TestCase):
+    def test_import_scripts_can_queue_while_the_server_is_busy(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(self.path.encode())
+
+            def log_message(self, *args):
+                pass
+
+        # Hold off accepting connections until a page and its embedded import
+        # panel have both requested their scripts. This avoids a timing race.
+        with LoopbackHTTPServer(("127.0.0.1", 0), Handler) as server, ExitStack() as stack:
+            queued = []
+            for index in range(12):
+                path = f"/asset-{index}.js"
+                client = http.client.HTTPConnection(*server.server_address, timeout=3)
+                stack.callback(client.close)
+                client.request("GET", path)
+                queued.append((client, path))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for client, path in queued:
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.read(), path.encode())
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS process lifecycle')

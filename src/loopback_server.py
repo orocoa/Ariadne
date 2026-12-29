@@ -4,6 +4,10 @@ from socketserver import TCPServer
 
 
 class LoopbackHTTPServer(ThreadingHTTPServer):
+    # A library and its embedded panel can revalidate dozens of assets at once.
+    # The small default on older Python versions drops pending connections.
+    request_queue_size = max(64, ThreadingHTTPServer.request_queue_size)
+
     def server_bind(self):
         # HTTPServer.server_bind calls getfqdn even for 127.0.0.1. A local
         # workspace needs no reverse DNS and must start when the resolver stalls.
